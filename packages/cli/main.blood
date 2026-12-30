@@ -68,7 +68,20 @@ priv fn job_for(root: str, dev: bool) -> Job needs { std.sys.Fs, std.sys.Env, st
     let content = std.path.join(root, settings.content)
     if !std.sys.Fs.exists(content)? { fail Refusal { message: "There is no folder `$content`. `bloodpress new` starts a site." } }
     let out = std.path.join(root, if dev { ".bloodpress/dev" } else { settings.output })
+    check_output(out, [root.clone(), content, std.path.join(root, "public")])?
     Job { root: root.clone(), share: share_folder()?, settings, out, dev }
+}
+
+/// Refuses an output folder whose replacement would delete one of `sources`, or that is in the pages
+/// or the public files. `sources[0]` is the project, which may hold it.
+pub fn check_output(out: str, sources: Vec<str>) needs { std.sys.Fs } fails { Refusal, std.sys.IoError } {
+    let target = std.sys.Fs.resolve(out)?
+    for i in 0..sources.len() {
+        let source = std.sys.Fs.resolve(sources[i])?
+        if source == target || source.starts_with("$target/") || target == "/" || (i > 0 && target.starts_with("$source/")) {
+            fail Refusal { message: "bloodpress.json: `output` is replaced by each build, so it cannot be `$out`, which overlaps with your files. Use a folder of its own, such as `dist`." }
+        }
+    }
 }
 
 /// The folder `share/bloodpress` beside the `bin` that this program is in.

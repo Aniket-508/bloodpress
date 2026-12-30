@@ -73,3 +73,15 @@ test "settings are read, and wrong ones refused" {
     assert s.links.len() == 1
     assert try { let _ = read_settings("{\"route\": \"docs\"}")?; false } catch { Refusal { .. } => true }
 }
+
+test "an output folder that holds the sources is refused" {
+    provide { std.sys.MemFs } {
+        put("/w", "content/index.mdx", "x")?
+        let sources = ["/w", "/w/content", "/w/public"]
+        check_output("/w/dist", sources)?
+        check_output("/other", sources)?
+        for out in ["/w", "/w/content", "/w/content/dist", "/w/public", "/"] {
+            assert try { check_output(out, sources)?; false } catch { Refusal { .. } => true, std.sys.IoError { .. } => false }
+        }
+    }
+}
