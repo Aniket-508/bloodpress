@@ -74,7 +74,7 @@ test "a link means the file when an address looks the same" {
 }
 
 test "names that cannot be an address are refused" {
-    let s = load([file("C#.mdx"), file("a?/b.mdx"), file("50%.md"), file("index.html.mdx"), file("index.mdx")])
+    let s = load([file("C#.mdx"), file("a?/b.mdx"), file("50%.md"), file("F#.mdx", "---\ndraft: true\n---\n"), file("index.html.mdx"), file("index.mdx")])
     assert s.pages.len() == 1
     assert s.problems.len() == 4
 }

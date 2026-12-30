@@ -76,15 +76,15 @@ pub fn load(files: Vec<File>, base: str = "/docs") -> Source {
             metas.insert(folder_of(f.path), Folder { title: meta.title ?? "", order: meta.pages ?? [] })
         }
         if !is_page(f.path) { continue }
-        let odd = name_problem(f.path)
-        if !odd.is_empty() {
-            out.problems.push(Problem { file: f.path.clone(), line: 1, message: odd })
-            absent.push(f.path.clone())
-            continue
-        }
         try {
             let split = bloodpress.frontmatter.read(f.text)?
             if split.get("draft") == "true" { absent.push(f.path.clone()); continue }
+            let odd = name_problem(f.path)
+            if !odd.is_empty() {
+                out.problems.push(Problem { file: f.path.clone(), line: 1, message: odd })
+                absent.push(f.path.clone())
+                continue
+            }
             let doc = mdx.parse(split.body, split.line)?
             let title = split.get("title")
             if title.is_empty() { title = title_from(stem_of(f.path), folder_of(f.path)) }
