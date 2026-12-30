@@ -97,7 +97,7 @@ test "settings are read, and wrong ones refused" {
 test "an output folder that holds the sources is refused" {
     provide { std.sys.MemFs } {
         put("/w", "content/index.mdx", "x")?
-        let sources = ["/w", "/w/content", "/w/public"]
+        let sources: Vec<str> = ["/w", "/w/content", "/w/public"]
         check_output("/w/dist", sources)?
         check_output("/other", sources)?
         for out in ["/w", "/w/content", "/w/content/dist", "/w/public", "/"] {

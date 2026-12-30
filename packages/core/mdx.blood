@@ -263,7 +263,8 @@ priv fn copy_fence(mut r: Reader, mut out: std.bytes.Bytes) {
     let mark = peek(r)
     let n = run_of(r, mark)
     let indent = column(out)
-    let quoted = out.view_of()[out.len() - indent..].contains('>')
+    let quoted = false
+    for i in out.len() - indent..out.len() { if out.view_of()[i] == '>' { quoted = true } }
     let first = true
     while r.at < r.src.len() {
         let line = line_here(r)

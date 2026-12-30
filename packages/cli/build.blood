@@ -100,8 +100,8 @@ priv fn with_links(ready: Prepared, i: u64, base: str, mut problems: Vec<bloodpr
 
 priv fn has_anchor(ready: Prepared, url: str, here: u64) -> bool {
     let cut = bloodpress.html.seek(url, "#", 0) ?? return true
-    let id = bloodpress.html.decode_url(url[cut + 1..])
-    let path = bloodpress.html.decode_url(url[..std.num.min(cut, bloodpress.html.seek(url, "?", 0) ?? cut)])
+    let id = bloodpress.html.decode_url(url[cut + 1..].clone())
+    let path = bloodpress.html.decode_url(url[..std.num.min(cut, bloodpress.html.seek(url, "?", 0) ?? cut)].clone())
     if path.len() > 1 && path.ends_with("/") { path = path[..path.len() - 1].clone() }
     let page = if path.is_empty() { here } else { ready.source.find(path) ?? return true }
     if id.is_empty() || ready.drawn[page].html.contains(" id=\"${bloodpress.html.escape(id)}\"") { return true }
@@ -131,7 +131,7 @@ pub fn write(job: Job, ready: Prepared) -> web.build.Report needs { std.sys.Fs }
     site.tap_file = "${job.share}/blood-tap.min.js"
     site.runtime_file = "${job.share}/blood-boot.min.js"
     let public = std.path.join(job.root, "public")
-    if std.sys.Fs.exists(public)? { site.public_dir = public }
+    if std.sys.Fs.exists(public)? { site.public_dir = public.clone() }
 
     let rows: Vec<bloodpress.search.Row> = []
     for i in 0..ready.source.pages.len() {
