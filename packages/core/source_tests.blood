@@ -68,6 +68,11 @@ test "a page whose address ends in .md can be linked to" {
     assert s.resolve("AGENTS.md.mdx", "index.mdx") == .Some("/docs/AGENTS.md")
 }
 
+test "a link means the file when an address looks the same" {
+    let s = load([file("a.md"), file("a.md.mdx")], "/")
+    assert s.resolve("/a.md", "a.md") == .Some("/a")
+}
+
 test "names that cannot be an address are refused" {
     let s = load([file("C#.mdx"), file("a?/b.mdx"), file("50%.md"), file("index.html.mdx"), file("index.mdx")])
     assert s.pages.len() == 1

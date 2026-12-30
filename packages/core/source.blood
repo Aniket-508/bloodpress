@@ -142,13 +142,12 @@ pub fn Source.resolve(s: Source, href: str, file: str) -> Option<str> {
     let cut = std.num.min(href.find("#") ?? href.len(), href.find("?") ?? href.len())
     let path = bloodpress.html.decode_url(href[..cut].clone())
     let rest = href[cut..].clone()
-    if s.find(path) is .Some(_) { return .Some(href.clone()) }
     if is_page(path) {
         let target = if path.starts_with("/") { path[1..].clone() } else { join_path(folder_of(file), path) }
         for p in s.pages {
             if p.file == target { return .Some("${p.url}$rest") }
         }
-        return .None
+        return if s.find(path) is .Some(_) { .Some(href.clone()) } else { .None }
     }
     if !path.starts_with("/") { return .Some(href.clone()) }
     let bare = if path.len() > 1 && path.ends_with("/") { path[..path.len() - 1].clone() } else { path.clone() }
