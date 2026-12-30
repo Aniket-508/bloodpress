@@ -189,7 +189,9 @@ priv fn read_until(mut r: Reader, closing: str, opened: u64) -> Document fails {
                 fail SyntaxError { line: r.line, message: "`import` and `export` need React support, which is not available yet. Built-in components work without an import." }
             }
         }
-        if c == '\\' {
+        if after_marker(out) && (run_of(r, '`') >= 3 || run_of(r, '~') >= 3) {
+            copy_fence(mut r, mut out)
+        } else if c == '\\' {
             out.push_byte(c)
             step(mut r)
             if r.at < r.src.len() && peek(r) != '\n' { copy_byte(mut r, mut out) }
@@ -240,6 +242,52 @@ priv fn column(out: std.bytes.Bytes) -> u64 {
     let n: u64 = 0
     while n < b.len() && b[b.len() - 1 - n] != '\n' { n = n + 1 }
     n
+}
+
+/// Whether the line so far is only the marker of a quote or of a list item, as in `> ` or `- `.
+priv fn after_marker(out: std.bytes.Bytes) -> bool {
+    let b = out.view_of()
+    let i = b.len() - column(out)
+    let marked = false
+    while i < b.len() {
+        let c = b[i]
+        if c == '>' || c == '-' || c == '*' || c == '+' || c == '.' || c == ')' { marked = true } else if c != ' ' && c != '\t' && !(c >= '0' && c <= '9') { return false }
+        i = i + 1
+    }
+    marked
+}
+
+/// Copies a code block that is in a quote or a list item, where its lines have more before them than
+/// blanks. Markdown reads it, and nothing in it is a component.
+priv fn copy_fence(mut r: Reader, mut out: std.bytes.Bytes) {
+    let mark = peek(r)
+    let n = run_of(r, mark)
+    let indent = column(out)
+    let quoted = out.view_of()[out.len() - indent..].contains('>')
+    let first = true
+    while r.at < r.src.len() {
+        let line = line_here(r)
+        if !first {
+            let bare = line.trim()
+            // The block ends with what holds it, even when it is not closed.
+            if quoted && !bare.starts_with(">") { return }
+            let blanks: u64 = 0
+            while blanks < line.len() && line.byte(blanks) == ' ' { blanks = blanks + 1 }
+            if !quoted && !bare.is_empty() && blanks < indent { return }
+            while bare.starts_with(">") { bare = bare[1..].trim() }
+            let m: u64 = 0
+            while m < bare.len() && bare.byte(m) == mark { m = m + 1 }
+            if m >= n && m == bare.len() {
+                let end = r.at + line.len()
+                while r.at < end { copy_byte(mut r, mut out) }
+                return
+            }
+        }
+        first = false
+        let end = r.at + line.len()
+        while r.at < end { copy_byte(mut r, mut out) }
+        if r.at < r.src.len() { copy_byte(mut r, mut out) }
+    }
 }
 
 priv fn copy_code_span(mut r: Reader, mut out: std.bytes.Bytes) {

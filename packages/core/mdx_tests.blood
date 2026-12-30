@@ -83,3 +83,12 @@ test "tags that do not match are refused" {
     assert refusal("</A>") == "1: `</A>` closes nothing."
     assert refusal("```js\nx").starts_with("1: This code block")
 }
+
+test "code in quotes and lists is left alone, and what follows is read again" {
+    for src in ["> ~~~js\n> if (a) { b }\n> ~~~\n\n<A />", "- ```js\n  if (a) { b }\n\n  <B>\n  ```\n\n<A />", "1. ~~~\n   { b }\n\n<A />", "> ~~~\n> {a}\n\n<A />"] {
+        let d = parse(src)?
+        assert d.elements.len() == 1
+        assert d.elements[0].name == "A"
+    }
+    assert refusal("> ~~~\n> a\n> ~~~\n> {b}").starts_with("4: JavaScript")
+}
