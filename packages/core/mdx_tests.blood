@@ -92,3 +92,10 @@ test "code in quotes and lists is left alone, and what follows is read again" {
     }
     assert refusal("> ~~~\n> a\n> ~~~\n> {b}").starts_with("4: JavaScript")
 }
+
+test "code in a sentence may start a list item or a line" {
+    let d = parse("- ```{a}``` <A />\n\n```{b}``` <B />")?
+    assert d.elements.len() == 2
+    assert d.elements[0].name == "A"
+    assert d.elements[1].name == "B"
+}

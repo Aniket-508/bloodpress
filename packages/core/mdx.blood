@@ -178,10 +178,8 @@ priv fn read_until(mut r: Reader, closing: str, opened: u64) -> Document fails {
     while r.at < r.src.len() {
         let c = peek(r)
         if at_line_start(out) {
-            let ticks = run_of(r, '`')
-            let tildes = run_of(r, '~')
-            if ticks >= 3 || tildes >= 3 {
-                let e = read_fence(mut r, if ticks >= 3 { '`' } else { '~' }, std.num.max(ticks, tildes), column(out))?
+            if opens_fence(r) {
+                let e = read_fence(mut r, c, run_of(r, c), column(out))?
                 place(mut out, mut elements, move e)
                 continue
             }
@@ -189,7 +187,7 @@ priv fn read_until(mut r: Reader, closing: str, opened: u64) -> Document fails {
                 fail SyntaxError { line: r.line, message: "`import` and `export` need React support, which is not available yet. Built-in components work without an import." }
             }
         }
-        if after_marker(out) && (run_of(r, '`') >= 3 || run_of(r, '~') >= 3) {
+        if opens_fence(r) && after_marker(out) {
             copy_fence(mut r, mut out)
         } else if c == '\\' {
             out.push_byte(c)
@@ -242,6 +240,13 @@ priv fn column(out: std.bytes.Bytes) -> u64 {
     let n: u64 = 0
     while n < b.len() && b[b.len() - 1 - n] != '\n' { n = n + 1 }
     n
+}
+
+/// Whether a code block starts here. Ticks with more ticks after them on the line are code in a sentence.
+priv fn opens_fence(r: Reader) -> bool {
+    let c = peek(r)
+    if (c != '`' && c != '~') || peek(r, 1) != c || peek(r, 2) != c { return false }
+    c == '~' || !line_here(r)[run_of(r, c)..].contains("`")
 }
 
 /// Whether the line so far is only the marker of a quote or of a list item, as in `> ` or `- `.
