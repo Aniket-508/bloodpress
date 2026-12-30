@@ -99,3 +99,8 @@ test "code in a sentence may start a list item or a line" {
     assert d.elements[0].name == "A"
     assert d.elements[1].name == "B"
 }
+
+test "a deeper quote does not close the code of a quote" {
+    let d = parse("> ```\n> > ```\n> {a}\n> ```\n\n<A />")?
+    assert d.elements.len() == 1
+}

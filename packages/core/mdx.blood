@@ -268,8 +268,9 @@ priv fn copy_fence(mut r: Reader, mut out: std.bytes.Bytes) {
     let mark = peek(r)
     let n = run_of(r, mark)
     let indent = column(out)
-    let quoted = false
-    for i in out.len() - indent..out.len() { if out.view_of()[i] == '>' { quoted = true } }
+    let depth: u64 = 0
+    for i in out.len() - indent..out.len() { if out.view_of()[i] == '>' { depth = depth + 1 } }
+    let quoted = depth > 0
     let first = true
     while r.at < r.src.len() {
         let line = line_here(r)
@@ -280,7 +281,8 @@ priv fn copy_fence(mut r: Reader, mut out: std.bytes.Bytes) {
             let blanks: u64 = 0
             while blanks < line.len() && line.byte(blanks) == ' ' { blanks = blanks + 1 }
             if !quoted && !bare.is_empty() && blanks < indent { return }
-            while bare.starts_with(">") { bare = bare[1..].trim() }
+            // A `>` past those of the quote is a part of the code.
+            for _ in 0..depth { if bare.starts_with(">") { bare = bare[1..].trim() } }
             let m: u64 = 0
             while m < bare.len() && bare.byte(m) == mark { m = m + 1 }
             if m >= n && m == bare.len() {
