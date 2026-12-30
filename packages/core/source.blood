@@ -76,6 +76,12 @@ pub fn load(files: Vec<File>, base: str = "/docs") -> Source {
             metas.insert(folder_of(f.path), Folder { title: meta.title ?? "", order: meta.pages ?? [] })
         }
         if !is_page(f.path) { continue }
+        let odd = name_problem(f.path)
+        if !odd.is_empty() {
+            out.problems.push(Problem { file: f.path.clone(), line: 1, message: odd })
+            absent.push(f.path.clone())
+            continue
+        }
         try {
             let split = bloodpress.frontmatter.read(f.text)?
             if split.get("draft") == "true" { absent.push(f.path.clone()); continue }
@@ -173,6 +179,15 @@ priv fn stem_of(path: str) -> str {
     let name = name_of(path)
     let end = if name.ends_with(".mdx") { name.len() - 4 } else if name.ends_with(".md") { name.len() - 3 } else { name.len() }
     name[..end].clone()
+}
+
+/// Why the page `path` cannot have an address, or nothing.
+priv fn name_problem(path: str) -> str {
+    for sign in ["#", "?", "%"] {
+        if path.contains(sign) { return "The names of pages and their folders cannot have `$sign` in them, which has a meaning of its own in an address." }
+    }
+    if stem_of(path).ends_with(".html") { return "The name of a page cannot end in `.html`, which is what built files are called." }
+    ""
 }
 
 /// A folder in parentheses groups pages and is not in their address.

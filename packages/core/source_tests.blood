@@ -62,6 +62,12 @@ test "a dot in a name is part of the address" {
     assert load([file("api.v1.mdx"), file("api.v2.mdx")]).order() == ["/docs/api.v1", "/docs/api.v2"]
 }
 
+test "names that cannot be an address are refused" {
+    let s = load([file("C#.mdx"), file("a?/b.mdx"), file("50%.md"), file("index.html.mdx"), file("index.mdx")])
+    assert s.pages.len() == 1
+    assert s.problems.len() == 4
+}
+
 test "a page at the root of the site" {
     let s = load([file("index.mdx"), file("a.mdx")], "/")
     assert s.order() == ["/", "/a"]
