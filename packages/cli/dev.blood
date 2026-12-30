@@ -83,8 +83,9 @@ pub fn file_for(out: str, path: str, base: str) -> str needs { std.sys.Fs } fail
         if path != base && !path.starts_with("$base/") { fail std.NotFound {} }
         rest = path[base.len()..].clone()
     }
+    rest = bloodpress.html.decode_url(rest)
     for part in rest.split("/") {
-        if part.starts_with(".") || part.contains("\\") || part.contains("%") { fail std.NotFound {} }
+        if part.starts_with(".") || part.contains("\\") || part.contains("\0") { fail std.NotFound {} }
     }
     while rest.ends_with("/") { rest = rest[..rest.len() - 1].clone() }
     for file in ["$out$rest", "$out$rest/index.html"] {

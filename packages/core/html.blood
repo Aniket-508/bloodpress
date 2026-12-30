@@ -74,3 +74,30 @@ pub fn seek(s: str, needle: str, at: u64) -> Option<u64> {
     if at > s.len() { return .None }
     .Some(s.find_from(needle, at) catch { std.NotFound { .. } => return .None })
 }
+
+/// `%20` and the like in an address as the bytes they stand for. What is not UTF-8 is left as it is.
+pub fn decode_url(s: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(s.len())
+    let i: u64 = 0
+    while i < s.len() {
+        if s.byte(i) == '%' && i + 2 < s.len() {
+            let high = hex(s.byte(i + 1))
+            let low = hex(s.byte(i + 2))
+            if high < 16 && low < 16 {
+                out.push_byte(high * 16 + low)
+                i = i + 3
+                continue
+            }
+        }
+        out.push_byte(s.byte(i))
+        i = i + 1
+    }
+    out.to_str() ?? s.clone()
+}
+
+priv fn hex(c: u8) -> u8 {
+    if c >= '0' && c <= '9' { return c - '0' }
+    if c >= 'a' && c <= 'f' { return c - 'a' + 10 }
+    if c >= 'A' && c <= 'F' { return c - 'A' + 10 }
+    16
+}

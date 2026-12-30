@@ -59,8 +59,10 @@ test "only files of the site are served" {
     provide { std.sys.MemFs } {
         put("/w", "dist/docs/index.html", "x")?
         put("/w", "secret", "x")?
+        put("/w", "dist/docs/é b/index.html", "x")?
         assert file_for("/w/dist", "/x/docs/", "/x")? == "/w/dist/docs/index.html"
-        for path in ["/x/../secret", "/x/%2e%2e/secret", "/docs", "/x/nope"] {
+        assert file_for("/w/dist", "/x/docs/%C3%A9%20b", "/x")? == "/w/dist/docs/é b/index.html"
+        for path in ["/x/../secret", "/x/%2e%2e/secret", "/x/docs%2F..%2F..%2Fsecret", "/docs", "/x/nope"] {
             assert try { let _ = file_for("/w/dist", path, "/x")?; false } catch { std.NotFound { .. } => true }
         }
     }
