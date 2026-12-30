@@ -45,6 +45,17 @@ test "broken links and headings are reported with their line" {
     }
 }
 
+test "headings are found in any script, and behind a query or a slash" {
+    provide { std.sys.MemFs, bloodpress.ui.BuiltIn } {
+        put("/w", "content/index.mdx", "## Größe\n\n[a](#größe) [b](/docs/my%20page#ok) [c](my%20page.mdx?x=1#ok)\n\n[d](/docs/my%20page/#no)\n\n[e](/docs/my%20page?x=1#no)")?
+        put("/w", "content/my page.mdx", "## Ok")?
+        let p = prepare(job("/w"))?.problems
+        assert p.len() == 2
+        assert p[0].line == 5
+        assert p[1].line == 7
+    }
+}
+
 test "links to a page with a mistake are not reported beside the mistake" {
     provide { std.sys.MemFs, bloodpress.ui.BuiltIn } {
         put("/w", "content/index.mdx", "[a](a.mdx)")?

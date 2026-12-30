@@ -100,8 +100,10 @@ priv fn with_links(ready: Prepared, i: u64, base: str, mut problems: Vec<bloodpr
 
 priv fn has_anchor(ready: Prepared, url: str, here: u64) -> bool {
     let cut = bloodpress.html.seek(url, "#", 0) ?? return true
-    let id = url[cut + 1..].clone()
-    let page = if cut == 0 { here } else { ready.source.find(url[..cut]) ?? return true }
+    let id = bloodpress.html.decode_url(url[cut + 1..])
+    let path = bloodpress.html.decode_url(url[..std.num.min(cut, bloodpress.html.seek(url, "?", 0) ?? cut)])
+    if path.len() > 1 && path.ends_with("/") { path = path[..path.len() - 1].clone() }
+    let page = if path.is_empty() { here } else { ready.source.find(path) ?? return true }
     if id.is_empty() || ready.drawn[page].html.contains(" id=\"${bloodpress.html.escape(id)}\"") { return true }
     false
 }

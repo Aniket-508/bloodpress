@@ -134,7 +134,7 @@ priv fn walk(entries: Vec<Entry>, mut out: Vec<str>) {
 pub fn Source.resolve(s: Source, href: str, file: str) -> Option<str> {
     if href.is_empty() || href.starts_with("#") || href.starts_with("//") || href.contains(":") { return .Some(href.clone()) }
     let cut = std.num.min(href.find("#") ?? href.len(), href.find("?") ?? href.len())
-    let path = href[..cut].clone()
+    let path = bloodpress.html.decode_url(href[..cut])
     let rest = href[cut..].clone()
     if is_page(path) {
         let target = if path.starts_with("/") { path[1..].clone() } else { join_path(folder_of(file), path) }
