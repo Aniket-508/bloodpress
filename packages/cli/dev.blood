@@ -1,0 +1,95 @@
+/// `bloodpress dev`: serves the site and builds it again when a file changes.
+namespace bloodpress.cli
+
+priv const PAGE: u32 = 1u32
+priv const RELOAD: u32 = 2u32
+priv const ROOT: u32 = 3u32
+priv const TOPIC: str = "reload"
+const LOOK_MS: u64 = 400
+
+/// What the server serves, and what it looks at for changes.
+pub service Watched {
+    fn out() -> str
+    fn base() -> str
+    /// Builds again when a file changed. `true` when there is a new site.
+    fn refresh() -> bool
+}
+
+pub layer Project(job: Job): Watched needs { std.sys.Fs, std.sys.Stdio, bloodpress.Components } {
+    let seen: std.sync.Shared<std.sync.Mutex<str>> = std.sync.Shared.new_mutex<str>("")
+    fn out() -> str { job.out.clone() }
+    fn base() -> str { job.settings.base_path.clone() }
+    fn refresh() -> bool {
+        let now = fingerprint(job)
+        let same = std.sync.Shared.with_mutex(seen, { mut s =>
+            let same = s == now
+            s = now.clone()
+            same
+        })
+        if same { return false }
+        try { run_build(job)? } catch { _ => { std.sys.Stdio.eprintln("A file could not be read or written."); false } }
+    }
+}
+
+/// Changes when a file of the project is written, added or removed.
+priv fn fingerprint(job: Job) -> str needs { std.sys.Fs } {
+    let out = ""
+    note_times(std.path.join(job.root, job.settings.content), mut out)
+    note_times(std.path.join(job.root, "public"), mut out)
+    out
+}
+
+priv fn note_times(dir: str, mut out: str) needs { std.sys.Fs } {
+    for e in std.sys.Fs.list(dir) ?? [] {
+        let path = std.path.join(dir, e.name)
+        if e.kind is .Dir { note_times(path, mut out); continue }
+        let stat = std.sys.Fs.lstat(path) catch { std.sys.IoError { .. } => continue }
+        out.push("$path ${stat.modified.ns} ${stat.len}\n")
+    }
+}
+
+pub layer Reloader: http.Ticker needs { http.SseHub, Watched } {
+    fn on_tick(_now_ms: u64) -> http.TickAction {
+        if Watched.refresh() { let _ = http.SseHub.publish(TOPIC, .{ event: "reload", id: "", data: "{}" }) }
+        .Continue
+    }
+}
+
+pub layer Pages: http.Exchange needs { std.sys.Fs, http.SseHub, Watched } {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        b.add(.Get, "/__reload", RELOAD)?
+        b.add(.Get, "/", ROOT)?
+        b.add(.Get, "/*path", PAGE)?
+    }
+
+    fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
+        if http.unmatched_response(req) is .Some(r) { return .Reply(move r) }
+        if meta.route_id == RELOAD { return web.http.sse_subscribe(meta.conn_id, TOPIC) }
+        let path = std.text.from_utf8_lossy(req.path())
+        let file = file_for(Watched.out(), path, Watched.base()) catch {
+            std.NotFound { .. } => {
+                let html = std.sys.Fs.read_text("${Watched.out()}/404.html") ?? "Not found"
+                return .Reply(http.Response.text(404u16, html).with_content_type("text/html; charset=utf-8"))
+            }
+        }
+        .Reply(web.http.serve_file_request(req, file, true))
+    }
+}
+
+/// The file that answers `path`. A path that steps out of `out` has none.
+pub fn file_for(out: str, path: str, base: str) -> str needs { std.sys.Fs } fails { std.NotFound } {
+    let rest = path.clone()
+    if !base.is_empty() {
+        if path != base && !path.starts_with("$base/") { fail std.NotFound {} }
+        rest = path[base.len()..].clone()
+    }
+    for part in rest.split("/") {
+        if part.starts_with(".") || part.contains("\\") || part.contains("%") { fail std.NotFound {} }
+    }
+    while rest.ends_with("/") { rest = rest[..rest.len() - 1].clone() }
+    for file in ["$out$rest", "$out$rest/index.html"] {
+        let stat = std.sys.Fs.lstat(file) catch { std.sys.IoError { .. } => continue }
+        if stat.kind is .File { return file.clone() }
+    }
+    fail std.NotFound {}
+}

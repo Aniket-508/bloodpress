@@ -1,0 +1,14 @@
+/// `bloodpress.cli`: the program `bloodpress`, which checks, builds and serves a docs site.
+Package {
+    name: "bloodpress.cli"
+    entry: "bloodpress.cli.main"
+    caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
+    deps: [
+        Dep { name: "bloodpress" }
+        Dep { name: "bloodpress.ui" }
+        Dep { name: "web", source: .Git { url: "https://github.com/anomalyco/blood-web.git", rev: "7455e0ebf55a8fe4691380ed100dc1eef2054687", path: "pkg/web" } }
+        Dep { name: "web.build", source: .Git { url: "https://github.com/anomalyco/blood-web.git", rev: "7455e0ebf55a8fe4691380ed100dc1eef2054687", path: "pkg/web/build" }, caps: [.Fs, .Stdio] }
+        Dep { name: "web.http", source: .Git { url: "https://github.com/anomalyco/blood-web.git", rev: "7455e0ebf55a8fe4691380ed100dc1eef2054687", path: "pkg/web/http" }, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+    ]
+}

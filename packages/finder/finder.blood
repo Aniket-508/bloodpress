@@ -1,0 +1,120 @@
+namespace bloodpress.finder
+
+@derive(Default, Eq, Show, web.Wire)
+pub struct Props {
+    /// The address of the search index.
+    pub index: str
+}
+
+@derive(Copy, Eq, Show, web.Wire)
+pub enum Loaded { No, Waiting, Yes, Failed }
+
+@derive(Eq, Show, web.Wire)
+pub struct State {
+    pub index: str
+    pub open: bool
+    pub query: str
+    /// The index as it came, or empty before it has.
+    pub rows: str
+    pub loaded: Loaded
+    pub picked: u64
+}
+
+pub enum Msg {
+    Open
+    Close
+    Type(str)
+    Key(str)
+    Got(Result<web.Response, web.NetError>)
+}
+
+pub fn app() -> web.App<State, Msg, Props> {
+    web.App.from("bloodpress-finder", init, draw, on).listen(listen)
+}
+
+@export("bw_call")
+pub fn bw_call(op: u32, h: u64, arg: u32, input: [u8], mut out: [u8]) -> u64 {
+    web.host.dispatch(app(), op, h, arg, input, mut out)
+}
+
+priv fn init(move p: Props) -> State { State { index: p.index, open: false, query: "", rows: "", loaded: .No, picked: 0 } }
+
+priv fn hits(s: State) -> Vec<bloodpress.search.Hit> {
+    if s.query.trim().is_empty() { return [] }
+    bloodpress.search.find(bloodpress.search.decode(s.rows), s.query, 8)
+}
+
+priv fn on(mut s: State, move msg: Msg, mut c: web.Cmds<Msg>) {
+    match move msg {
+        .Open => {
+            s.open = true
+            s.picked = 0
+            if s.loaded == Loaded.No || s.loaded == Loaded.Failed {
+                s.loaded = .Waiting
+                let _ = c.fetch(web.Request.get(s.index))
+            }
+            c.focus(web.Id.root().child("dialog").child("query"))
+        },
+        .Close => { s.open = false; s.query = "" },
+        .Type(q) => { s.query = move q; s.picked = 0 },
+        .Key(k) => {
+            let n = hits(s).len()
+            if k == "Escape" { s.open = false; s.query = "" }
+            if k == "ArrowDown" && s.picked + 1 < n { s.picked = s.picked + 1 }
+            if k == "ArrowUp" && s.picked > 0 { s.picked = s.picked - 1 }
+        },
+        .Got(.Ok(r)) => {
+            if r.status == 200u16 { s.rows = r.text(); s.loaded = .Yes } else { s.loaded = .Failed }
+        },
+        .Got(.Err(_)) => { s.loaded = .Failed },
+    }
+}
+
+priv fn listen(_s: State, mut sub: web.Subs<Msg>) {
+    sub.responses { _, move r => .Got(move r) }
+    sub.shortcut("k", .Open, meta: true, ignore_inputs: false)
+    sub.shortcut("k", .Open, ctrl: true, ignore_inputs: false)
+}
+
+priv fn draw(s: State, mut v: web.View<Msg>) {
+    v.button("open", "Search  Ctrl K", .Open, class: "bp-search-open", label: "Search the docs")
+    if !s.open { return }
+    let found = hits(s)
+    v.div(key: "dialog", class: "bp-dialog", role: "dialog", label: "Search the docs") { v =>
+        // Enter sends this form, which is a plain visit to the picked result. Without one it does nothing.
+        v.el("form", class: "bp-find") { v =>
+            let any = s.picked < found.len()
+            v.attr("method", if any { "get" } else { "dialog" })
+            v.attr("action", if any { found[s.picked].url } else { "" })
+            v.el("input", key: "query", label: "Search the docs") { v =>
+                v.attr("type", "search")
+                v.attr("placeholder", "Search the docs")
+                v.attr("autocomplete", "off")
+                v.value(s.query)
+                v.on(web.INPUT) { e => .Some(.Type(e.value.clone())) }
+                v.on(web.KEY_DOWN) { e => if e.key == "Escape" || e.key == "ArrowDown" || e.key == "ArrowUp" { .Some(.Key(e.key.clone())) } else { .None } }
+            }
+            v.button("close", "Esc", .Close, label: "Close the search")
+        }
+        v.p(class: "bp-find-note", role: "status") { v => v.text(note(s, found.len())) }
+        v.ul { v =>
+            for i in 0..found.len() {
+                let hit = found[i]
+                v.li(key: hit.url) { v =>
+                    v.link(hit.url, class: if i == s.picked { "picked" } else { "" }) { v =>
+                        v.el("strong") { v => v.text(if hit.heading.is_empty() { hit.page } else { "${hit.page} › ${hit.heading}" }) }
+                        v.span { v => v.text(hit.excerpt) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+priv fn note(s: State, found: u64) -> str {
+    match s.loaded {
+        .Failed => "The search index could not be loaded.",
+        .No | .Waiting => "Loading…",
+        .Yes => if s.query.trim().is_empty() { "Type to search." } else if found == 0 { "Nothing found." } else { "" },
+    }
+}

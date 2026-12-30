@@ -1,0 +1,161 @@
+/// Turns a parsed page into HTML. Components are drawn by whatever provides `Components`, which is the
+/// one place where a renderer for another language plugs in.
+namespace bloodpress
+
+/// What is inside a component, already drawn.
+pub struct Inside {
+    pub html: str = ""
+    /// The insides of each component directly within, in the order of `element.children.elements`.
+    pub parts: Vec<str> = []
+    /// An id that no other component of the page has.
+    pub id: str = ""
+}
+
+/// Draws components. Props are plain data and children are HTML, so a layer may do it in Blood, or
+/// hand both to another program.
+pub service Components {
+    /// The HTML of `element`, or `None` when there is no component of its name.
+    fn draw(element: mdx.Element, inside: Inside) -> Option<str>
+}
+
+@derive(Eq, Show)
+pub struct Heading {
+    pub level: u64
+    pub id: str
+    pub text: str
+}
+
+/// A stretch of a page under one heading, for search.
+@derive(Eq, Show)
+pub struct Section {
+    pub id: str
+    pub heading: str
+    pub text: str
+}
+
+pub struct Rendered {
+    pub html: str = ""
+    pub headings: Vec<Heading> = []
+    pub sections: Vec<Section> = []
+}
+
+@derive(Copy)
+priv struct Counter { n: u64 = 0 }
+
+pub fn render(doc: mdx.Document) -> Rendered needs { Components } fails { mdx.SyntaxError } {
+    let ids = Counter {}
+    finish(draw_document(doc, mut ids)?)
+}
+
+priv fn draw_document(doc: mdx.Document, mut ids: Counter) -> str needs { Components } fails { mdx.SyntaxError } {
+    let drawn: Vec<str> = []
+    for e in doc.elements {
+        let (html, _) = draw_element(e, mut ids)?
+        drawn.push(html)
+    }
+    fill(doc, drawn)
+}
+
+/// The element, and what is inside it.
+priv fn draw_element(e: mdx.Element, mut ids: Counter) -> (str, str) needs { Components } fails { mdx.SyntaxError } {
+    ids.n = ids.n + 1
+    let id = "bp-${ids.n}"
+    let whole: Vec<str> = []
+    let parts: Vec<str> = []
+    for child in e.children.elements {
+        let (html, inner) = draw_element(child, mut ids)?
+        whole.push(html)
+        parts.push(inner)
+    }
+    let html = fill(e.children, whole)
+    if e.inline { html = without_paragraph(html) }
+    let inside = Inside { html: html.clone(), parts: move parts, id }
+    match Components.draw(e, inside) {
+        .Some(out) => (out, html),
+        .None => fail mdx.SyntaxError { line: e.line, message: "There is no component `<${e.name}>`." },
+    }
+}
+
+priv fn without_paragraph(html: str) -> str {
+    let t = html.trim()
+    if t.starts_with("<p>") && t.ends_with("</p>") && !t[3..].contains("<p>") { t[3..t.len() - 4].clone() } else { t }
+}
+
+/// The Markdown of `doc` as HTML, with `drawn[i]` in slot `i`.
+priv fn fill(doc: mdx.Document, drawn: Vec<str>) -> str {
+    if doc.text.trim().is_empty() { return "" }
+    let html = md.to_html_with(doc.text, md.Options { flavor: .Gfm, unsafe_html: true, heading_ids: false })
+    let out = ""
+    let at: u64 = 0
+    while bloodpress.html.seek(html, "\u{E000}", at) is .Some(start) {
+        let digits = start + 3
+        let end = html.find_from("\u{E001}", digits) ?? html.len()
+        let index = std.num.parse_u64(html[digits..end]) ?? 0
+        let next = std.num.min(end + 3, html.len())
+        let from = start
+        // A block that Markdown put in a paragraph of its own comes out of it.
+        if index < doc.elements.len() && !doc.elements[index].inline && start >= at + 3 && html[start - 3..start] == "<p>" && html[next..].starts_with("</p>") {
+            from = start - 3
+            next = next + 4
+        }
+        out.push(html[at..from])
+        if index < drawn.len() && !in_tag(html, start) { out.push(drawn[index]) }
+        at = next
+    }
+    out.push(html[at..])
+    out
+}
+
+/// Whether `at` is inside a tag, as in the `alt` of an image.
+priv fn in_tag(html: str, at: u64) -> bool {
+    let i = at
+    while i > 0 {
+        i = i - 1
+        if html.byte(i) == '>' { return false }
+        if html.byte(i) == '<' { return true }
+    }
+    false
+}
+
+/// Gives each heading an id and a link to itself, and collects headings and sections.
+priv fn finish(html: str) -> Rendered {
+    let out = ""
+    let headings: Vec<Heading> = []
+    let sections: Vec<Section> = []
+    let seen: Map<str, u64> = Map.new()
+    let open = Section { id: "", heading: "", text: "" }
+    let at: u64 = 0
+    let from: u64 = 0
+    while bloodpress.html.seek(html, "<h", from) is .Some(start) {
+        from = start + 2
+        if start + 4 > html.len() || html.byte(start + 3) != '>' { continue }
+        let digit = html.byte(start + 2)
+        if digit < '1' || digit > '6' { continue }
+        let level = (digit - '0').to_u64()
+        let close = "</h$level>"
+        let end = html.find_from(close, start) ?? continue
+        let inner = html[start + 4..end].clone()
+        let text = bloodpress.html.text_of(inner)
+        let base = bloodpress.html.slug(text)
+        if base.is_empty() { base = "section" }
+        let id = base.clone()
+        let n: u64 = 1
+        while seen.contains(id) { n = n + 1; id = "$base-$n" }
+        seen.insert(id.clone(), 1)
+
+        open.text = bloodpress.html.text_of(html[at..start])
+        out.push(html[at..start])
+        sections.push(move open)
+        open = Section { id: id.clone(), heading: text.clone(), text: "" }
+        // A heading that holds a link of its own cannot stand in another.
+        let linked = if inner.contains("<a ") { inner } else { "<a class=\"bp-anchor\" href=\"#${bloodpress.html.escape(id)}\">$inner</a>" }
+        out.push("<h$level id=\"${bloodpress.html.escape(id)}\">$linked$close")
+        headings.push(Heading { level, id, text })
+        at = end + close.len()
+        from = at
+    }
+    open.text = bloodpress.html.text_of(html[at..])
+    out.push(html[at..])
+    sections.push(move open)
+    Rendered { html: out, headings: move headings, sections: sections.filter { s => !s.heading.is_empty() || !s.text.is_empty() } }
+}

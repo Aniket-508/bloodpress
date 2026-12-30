@@ -1,0 +1,43 @@
+namespace bloodpress.finder
+
+const INDEX: str = "/docs/a\tInstall\t\tGet it\n/docs/b#theme\tLook\tTheme\tColors\n"
+
+test "it opens by key, loads the index once, and links to what it finds" {
+    let t = web.TestApp.new(app(), Props { index: "/search.txt" })?
+    assert t.fetches().is_empty()
+    assert !t.render_html().contains("dialog")
+    t.shortcut("k", ctrl: true, ignore_inputs: false)
+    assert t.state().open
+    assert t.fetches().len() == 1
+    assert t.fetches()[0].1.url == "/search.txt"
+    let ask0 = t.fetches()[0].0
+    t.reply_text(ask0, 200u16, INDEX)
+    t.send(.Type("t"))
+    t.send(.Type("theme"))
+    assert t.render_html().contains("href=\"/docs/b#theme\"")
+    assert t.render_html().contains("action=\"/docs/b#theme\"")
+    t.send(.Type("zebra"))
+    assert t.render_html().contains("Nothing found.")
+    t.send(.Key("Escape"))
+    assert !t.state().open
+    t.send(.Open)
+    assert t.fetches().len() == 1
+}
+
+test "arrows move within the results, and a failed load is told and tried again" {
+    let t = web.TestApp.new(app(), Props { index: "/search.txt" })?
+    t.send(.Open)
+    let ask0 = t.fetches()[0].0
+    t.reply_text(ask0, 500u16, "")
+    assert t.render_html().contains("could not be loaded")
+    t.send(.Close)
+    t.send(.Open)
+    let ask1 = t.fetches()[1].0
+    t.reply_text(ask1, 200u16, INDEX)
+    t.send(.Type("t"))
+    let n = hits(t.state()).len()
+    for _ in 0..n + 2 { t.send(.Key("ArrowDown")) }
+    assert t.state().picked == n - 1
+    t.send(.Key("ArrowUp"))
+    assert t.state().picked == n - 2
+}

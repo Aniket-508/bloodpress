@@ -1,0 +1,59 @@
+---
+title: Write pages
+description: Files, frontmatter, links, code and the order of the sidebar.
+---
+
+## Files and addresses
+
+Each `.md` or `.mdx` file in `content` is a page. Its folder and name are its address.
+
+| File | Address |
+|---|---|
+| `content/index.mdx` | `/docs` |
+| `content/guides/pages.mdx` | `/docs/guides/pages` |
+| `content/(more)/faq.mdx` | `/docs/faq` |
+
+## Frontmatter
+
+```mdx title="content/start.mdx"
+---
+title: Start a site
+description: One sentence, for the page, search and agents.
+---
+```
+
+`order: 2` puts a page before those with a higher number. `draft: true` leaves it out.
+
+## Links
+
+Link to the file. Bloodpress turns it into the address, and refuses to build when the file or the heading is not there.
+
+```md
+[Components](./components.mdx#tabs)
+```
+
+## Order of the sidebar
+
+`meta.json` in a folder names its pages and folders in order. `...` stands for all others, and `---Label---` is a label.
+
+```json title="content/meta.json"
+{ "title": "Guides", "pages": ["index", "---Write---", "guides", "..."] }
+```
+
+## Code
+
+A block takes a title, marked lines and line numbers.
+
+````md
+```ts title="add.ts" {2} lineNumbers
+export function add(a: number, b: number) {
+  return a + b
+}
+```
+````
+
+```ts title="add.ts" {2} lineNumbers
+export function add(a: number, b: number) {
+  return a + b
+}
+```

@@ -1,0 +1,85 @@
+namespace bloodpress.mdx
+
+priv fn refusal(src: str) -> str {
+    try { let _ = parse(src)?; "" } catch { SyntaxError { line, message } => "$line: $message" }
+}
+
+test "a component on its own lines becomes a block with parsed children" {
+    let d = parse("# Hi\n\n<Callout type=\"warn\" title='Oh \"no\"'>\n  Some **bold** text.\n</Callout>\n\nAfter")?
+    assert d.elements.len() == 1
+    let e = d.elements[0]
+    assert e.name == "Callout"
+    assert !e.inline
+    assert e.line == 3
+    assert e.text("type") == "warn"
+    assert e.text("title") == "Oh \"no\""
+    assert e.children.text.trim() == "Some **bold** text."
+    assert d.text.contains("\n${slot(0)}\n")
+    assert d.text.contains("After")
+}
+
+test "a component in a sentence is inline" {
+    let d = parse("Now <Badge>new</Badge> here")?
+    assert d.elements[0].inline
+    assert d.text == "Now ${slot(0)} here"
+}
+
+test "props hold plain data" {
+    let d = parse("<Tabs items={[\"npm\", 'bun', 3]} count={2} wide open={false} name={`x`} />")?
+    let e = d.elements[0]
+    assert e.list("items") == ["npm", "bun", "3"]
+    assert e.prop("count") == .Some(.Number("2"))
+    assert e.flag("wide")
+    assert !e.flag("open")
+    assert e.text("name") == "x"
+}
+
+test "nested components keep their own children" {
+    let d = parse("<Tabs>\n  <Tab value=\"a\">\n    One\n\n    ```js title=\"a.js\" {1,3} lineNumbers\n    if (a) {\n      b()\n    }\n    ```\n  </Tab>\n  <Tab value=\"b\">Two</Tab>\n</Tabs>")?
+    let tabs = d.elements[0]
+    assert tabs.children.elements.len() == 2
+    let first = tabs.children.elements[0]
+    let code = first.children.elements[0]
+    assert code.name == "CodeBlock"
+    assert code.code == "if (a) {\n  b()\n}\n"
+    assert code.text("lang") == "js"
+    assert code.text("title") == "a.js"
+    assert code.text("lines") == "1,3"
+    assert code.flag("lineNumbers")
+    assert tabs.children.elements[1].children.text == "Two"
+}
+
+test "code and escapes are left alone" {
+    let d = parse("Use `<Tabs>{x}</Tabs>` and \\<Tabs> and \\{x}, or ``a ` {b}``.\n\n~~~\n<Nope {x}>\nimport a from 'b'\n~~~")?
+    assert d.elements.len() == 1
+    assert d.text.contains("`<Tabs>{x}</Tabs>`")
+    assert d.elements[0].code.contains("<Nope {x}>")
+}
+
+test "comments vanish and literal strings stay" {
+    assert parse("a{/* no */}b{' c'}")?.text == "ab c"
+}
+
+test "a page cannot write a slot" {
+    assert !parse("x ${slot(0)}")?.text.contains("\u{E000}")
+}
+
+test "text in any script survives" {
+    assert parse("नमस्ते <Badge>é</Badge> 日本")?.elements[0].children.text == "é"
+}
+
+test "what needs React is refused with its line" {
+    assert refusal("a\n\nimport { X } from './x'").starts_with("3: `import`")
+    assert refusal("export const a = 1").starts_with("1: `import`")
+    assert refusal("\n{1 + 1}").starts_with("2: JavaScript")
+    assert refusal("<A b={() => 1} />").starts_with("1: `b` must be")
+    assert refusal("<A {...b} />").contains("React support")
+    assert refusal("import the data, then export it") == ""
+}
+
+test "tags that do not match are refused" {
+    assert refusal("<A>\n<B>\n</A>") == "3: `</A>` was found where `</B>`, opened on line 2, was expected."
+    assert refusal("\n<A>").starts_with("2: `<A>` is never closed")
+    assert refusal("</A>") == "1: `</A>` closes nothing."
+    assert refusal("```js\nx").starts_with("1: This code block")
+}

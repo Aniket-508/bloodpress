@@ -1,0 +1,40 @@
+namespace bloodpress.ui
+
+priv fn draw(src: str) -> str fails { bloodpress.mdx.SyntaxError } {
+    provide { BuiltIn } { bloodpress.render(bloodpress.mdx.parse(src)?)?.html }
+}
+
+test "tabs show their first panel, and share no id with others" {
+    let html = draw("<Tabs items={[\"npm\", \"bun\"]}>\n<Tab>One</Tab>\n<Tab>\nTwo\n</Tab>\n</Tabs>\n\n<Tabs><Tab value=\"x\">Z</Tab></Tabs>")?
+    assert html.contains(">npm</button>")
+    assert html.contains(">x</button>")
+    assert html.contains("data-bw-group=\"bp-1\"")
+    assert html.contains("data-bw-group=\"bp-4\"")
+    assert html.contains("Two")
+}
+
+test "props are escaped and children are kept" {
+    let html = draw("<Card title=\"a <b>\" href=\"/x\">\n**y**\n</Card>")?
+    assert html.contains("a &lt;b&gt;")
+    assert html.contains("<strong>y</strong>")
+}
+
+test "every built-in component is drawn" {
+    for name in ["Callout", "Tabs", "Tab", "Cards", "Card", "Steps", "Step", "Accordions", "Accordion", "Badge", "Kbd", "Files", "Folder", "File", "TypeTable", "Type"] {
+        assert !draw("<$name />")?.is_empty() || name == "Tab"
+    }
+}
+
+test "a page has its title, its sidebar and its links" {
+    let html = page(Frame { site: "Docs", home: "/docs", base: "/x" }, View {
+        title: "A & B", url: "/docs/a", html: "<p>hi</p>",
+        headings: [bloodpress.Heading { level: 2, id: "h", text: "H" }],
+        entries: [.Folder { title: "F", url: "", entries: [.Link { title: "A", url: "/docs/a" }] }],
+        after: .Some(Link { title: "N", url: "/docs/n" }),
+    })
+    assert html.contains("A &amp; B")
+    assert html.contains("aria-current=\"page\"")
+    assert html.contains("href=\"/x/docs/n\"")
+    assert html.contains("href=\"#h\"")
+    assert html.contains("<p>hi</p>")
+}

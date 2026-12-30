@@ -1,0 +1,139 @@
+/// The built-in components. Each takes plain props and the HTML of its children, and returns HTML.
+namespace bloodpress.ui
+
+/// Every component of Bloodpress. A site with its own puts them in a layer that asks `draw` for the rest.
+pub layer BuiltIn: bloodpress.Components {
+    fn draw(element: bloodpress.mdx.Element, inside: bloodpress.Inside) -> Option<str> { draw_built_in(element, inside) }
+}
+
+pub fn draw_built_in(e: bloodpress.mdx.Element, inside: bloodpress.Inside) -> Option<str> {
+    let html = inside.html
+    .Some(match e.name {
+        "CodeBlock" => code_block(e),
+        "Callout" => callout(e, html),
+        "Tabs" => tabs(e, inside),
+        "Tab" => html.clone(),
+        "Cards" => "<div class=\"bp-cards\">$html</div>",
+        "Card" => card(e, html),
+        "Steps" => "<div class=\"bp-steps\">$html</div>",
+        "Step" => step(e, html),
+        "Accordions" => "<div class=\"bp-accordions\">$html</div>",
+        "Accordion" => web.render_html { v =>
+            v.el("details", class: "bp-accordion") { v =>
+                if e.flag("open") { v.attr("open", "") }
+                v.el("summary") { v => v.text(e.text("title", "Details")) }
+                v.div(class: "bp-inside") { v => v.html(web.Html.trusted(html)) }
+            }
+        },
+        "Badge" => "<span class=\"bp-badge\">$html</span>",
+        "Kbd" => "<kbd>$html</kbd>",
+        "Files" => "<ul class=\"bp-files\">$html</ul>",
+        "Folder" => web.render_html { v =>
+            v.el("li") { v =>
+                v.el("details") { v =>
+                    if !(e.prop("open") is .Some(_)) || e.flag("open") { v.attr("open", "") }
+                    v.el("summary") { v => v.text(e.text("name")) }
+                    v.ul { v => v.html(web.Html.trusted(html)) }
+                }
+            }
+        },
+        "File" => web.render_html { v => v.li(class: "bp-file") { v => v.text(e.text("name")) } },
+        "TypeTable" => "<div class=\"bp-types\"><table><thead><tr><th>Name</th><th>Type</th><th>Default</th><th>Description</th></tr></thead><tbody>$html</tbody></table></div>",
+        "Type" => type_row(e, html),
+        _ => return .None,
+    })
+}
+
+priv fn code_block(e: bloodpress.mdx.Element) -> str {
+    let title = e.text("title")
+    let lang = e.text("lang")
+    let class = if e.flag("lineNumbers") { "numbered" } else { "" }
+    web.render_html { v =>
+        v.el("figure", class: "bp-code") { v =>
+            if !title.is_empty() { v.el("figcaption") { v => v.text(title) } }
+            v.el("button", class: "bp-copy", label: "Copy code") { v =>
+                v.attr("type", "button")
+                v.tap(.Copy { text: e.code.clone() })
+                v.text("Copy")
+            }
+            v.pre { v =>
+                v.attr("tabindex", "0")
+                v.code(class: class) { v => v.html(web.Html.trusted(bloodpress.highlight.to_html(e.code, lang, e.text("lines")))) }
+            }
+        }
+    }
+}
+
+priv fn callout(e: bloodpress.mdx.Element, html: str) -> str {
+    let kind = match e.text("type", "info") {
+        "warn" | "warning" => "warn",
+        "error" | "danger" => "error",
+        "tip" | "success" => "tip",
+        _ => "info",
+    }
+    let class = "bp-callout $kind"
+    web.render_html { v =>
+        v.aside(class: class, role: "note") { v =>
+            let title = e.text("title")
+            if !title.is_empty() { v.p(class: "bp-callout-title") { v => v.text(title) } }
+            v.html(web.Html.trusted(html))
+        }
+    }
+}
+
+priv fn tabs(e: bloodpress.mdx.Element, inside: bloodpress.Inside) -> str {
+    let names = e.list("items")
+    let children = e.children.elements
+    web.render_html { v =>
+        v.div(class: "bp-tabs") { v =>
+            v.div(role: "tablist") { v =>
+                for i in 0..children.len() {
+                    let fallback = if i < names.len() { names[i].clone() } else { "Tab ${i + 1}" }
+                    v.el("button") { v =>
+                        v.attr("type", "button")
+                        v.tap(.Tab { group: inside.id.clone(), panel: "$i", selected: i == 0 })
+                        v.text(children[i].text("value", children[i].text("title", fallback)))
+                    }
+                }
+            }
+            for i in 0..children.len() {
+                v.div(class: "bp-inside", role: "tabpanel", hidden: i > 0) { v =>
+                    v.attr("data-bw-panel-group", inside.id)
+                    v.attr("data-bw-panel-id", "$i")
+                    v.html(web.Html.trusted(inside.parts[i]))
+                }
+            }
+        }
+    }
+}
+
+priv fn card(e: bloodpress.mdx.Element, html: str) -> str {
+    let href = e.text("href")
+    web.render_html { v =>
+        v.el(if href.is_empty() { "div" } else { "a" }, class: "bp-card") { v =>
+            if !href.is_empty() { v.attr("href", href) }
+            v.el("strong") { v => v.text(e.text("title")) }
+            v.div { v => v.html(web.Html.trusted(html)) }
+        }
+    }
+}
+
+priv fn step(e: bloodpress.mdx.Element, html: str) -> str {
+    let title = bloodpress.html.escape(e.text("title"))
+    let head = if title.is_empty() { "" } else { "<h3>$title</h3>" }
+    "<div class=\"bp-step\">$head$html</div>"
+}
+
+priv fn type_row(e: bloodpress.mdx.Element, html: str) -> str {
+    web.render_html { v =>
+        v.el("tr") { v =>
+            v.el("td") { v =>
+                v.code { v => v.text(e.text("name")) }
+                if e.flag("required") { v.span(class: "bp-required") { v => v.text(" required") } }
+            }
+            v.el("td") { v => v.code { v => v.text(e.text("type")) } }
+            v.el("td") { v => if e.prop("default") is .Some(_) { v.code { v => v.text(e.text("default")) } } else { v.text("–") } }
+            v.el("td") { v => v.html(web.Html.trusted(html)) }
+        }
+    }
+}

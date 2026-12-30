@@ -1,0 +1,10 @@
+/// `bloodpress.finder`: the search box. It is drawn on the server and runs in the browser as WebAssembly.
+Package {
+    name: "bloodpress.finder"
+    caps: []
+    ffi: Ffi { symbols: ["bw_call"] }
+    deps: [
+        Dep { name: "bloodpress" }
+        Dep { name: "web", source: .Git { url: "https://github.com/anomalyco/blood-web.git", rev: "7455e0ebf55a8fe4691380ed100dc1eef2054687", path: "pkg/web" } }
+    ]
+}

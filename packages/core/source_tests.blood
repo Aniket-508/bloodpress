@@ -1,0 +1,111 @@
+namespace bloodpress
+
+priv fn file(path: str, text: str = "Text") -> File { File { path: path.clone(), text: text.clone() } }
+
+priv layer Plain: Components {
+    fn draw(e: mdx.Element, inside: Inside) -> Option<str> {
+        match e.name {
+            "Box" => .Some("<div>${inside.html}</div>"),
+            "Pick" => .Some("<ul>${std.text.join(inside.parts, "|")}</ul>"),
+            "Hot" => .Some("<b>${inside.html}</b>"),
+            "CodeBlock" => .Some("<pre>${bloodpress.html.escape(e.code)}</pre>"),
+            _ => .None,
+        }
+    }
+}
+
+test "files become pages, and folders become the sidebar" {
+    let s = load([
+        file("index.mdx", "---\ntitle: Start\ndescription: \"The: first\"\n---\nHi"),
+        file("guide/index.md", "---\ntitle: Guide\n---\n"),
+        file("guide/b-side.mdx"),
+        file("guide/a.mdx"),
+        file("(more)/last.mdx"),
+        file("hidden.mdx", "---\ndraft: true\n---\n"),
+        file("meta.json", "{\"pages\": [\"index\", \"---Learn---\", \"guide\", \"...\"]}"),
+    ])
+    assert s.problems.is_empty()
+    assert s.pages.len() == 5
+    assert s.pages[s.find("/docs") ?? 99].description == "The: first"
+    assert s.order() == ["/docs", "/docs/guide", "/docs/guide/a", "/docs/guide/b-side", "/docs/last"]
+    assert s.entries[1] == Entry.Label("Learn")
+    assert s.entries[2] is .Folder { title: "Guide", url: "/docs/guide", .. }
+}
+
+test "mistakes are reported with their file and line, and other pages still load" {
+    let s = load([file("a.mdx", "---\ntitle: A\n---\n\n{x}"), file("b.mdx"), file("meta.json", "{\"pages\": [\"a\", \"nope\", \"...\"]}")])
+    assert s.problems.len() == 2
+    assert s.pages.len() == 1
+    assert s.problems[0].file == "a.mdx"
+    assert s.problems[0].line == 5
+    assert s.problems[1].message.contains("`nope`")
+}
+
+test "links to files lead to pages" {
+    let s = load([file("index.mdx"), file("guide/a.mdx"), file("guide/b.md")])
+    assert s.resolve("./b.md#x", "guide/a.mdx") == .Some("/docs/guide/b#x")
+    assert s.resolve("../index.mdx", "guide/a.mdx") == .Some("/docs")
+    assert s.resolve("gone.mdx", "guide/a.mdx") == .None
+    assert s.resolve("/docs/gone", "index.mdx") == .None
+    assert s.resolve("/docs/guide/a", "index.mdx") == .Some("/docs/guide/a")
+    assert s.resolve("/about", "index.mdx") == .Some("/about")
+    assert s.resolve("https://a.b/c.md", "index.mdx") == .Some("https://a.b/c.md")
+}
+
+test "a page at the root of the site" {
+    let s = load([file("index.mdx"), file("a.mdx")], "/")
+    assert s.order() == ["/", "/a"]
+}
+
+test "components are drawn inside out, and Markdown around them stays whole" {
+    provide { Plain } {
+        let r = render(mdx.parse("## One <Hot>two</Hot>\n\n<Box>\n  **x**\n\n  ```js\n  a < b\n  ```\n</Box>\n\n## One two\n\n- a\n- <Hot>b</Hot>")?)?
+        assert r.html.contains("<div><p><strong>x</strong></p>\n<pre>a &lt; b\n</pre>")
+        assert !r.html.contains("<p><div>")
+        assert !r.html.contains("\u{E000}")
+        assert r.headings.len() == 2
+        assert r.headings[0].id == "one-two"
+        assert r.headings[1].id == "one-two-2"
+        assert r.html.contains("<b>b</b>")
+        assert r.sections[0].text == "x a < b"
+    }
+}
+
+test "a component gets the insides of its children one by one" {
+    provide { Plain } {
+        let r = render(mdx.parse("<Pick>\n<Hot>1</Hot>\n<Hot>2</Hot>\n</Pick>")?)?
+        assert r.html.contains("<ul>")
+        assert r.html.contains("1") && r.html.contains("|")
+    }
+}
+
+test "an unknown component is refused" {
+    provide { Plain } {
+        let line = try { let _ = render(mdx.parse("\n<Nope />")?)?; 0 } catch { mdx.SyntaxError { line, .. } => line }
+        assert line == 2
+    }
+}
+
+test "search finds pages by all words and prefers headings" {
+    let rows: Vec<search.Row> = [
+        search.Row { url: "/a", page: "Install", heading: "", text: "Get the theme and more" },
+        search.Row { url: "/b#theme", page: "Look", heading: "Theme", text: "Colors é" },
+    ]
+    let back = search.decode(search.encode(rows))
+    assert back == rows
+    let hits = search.find(back, "THEME")
+    assert hits.len() == 2
+    assert hits[0].url == "/b#theme"
+    assert search.find(back, "theme install")[0].url == "/a"
+    assert search.find(back, "zebra").is_empty()
+    assert search.find(back, " ").is_empty()
+}
+
+test "marked lines and code are written" {
+    assert bloodpress.highlight.is_marked("1, 3-5", 4)
+    assert !bloodpress.highlight.is_marked("1,3-5", 2)
+    let html = bloodpress.highlight.to_html("const a = \"<b>\"\n", "ts", "1")
+    assert html.contains("<span class=\"line marked\">")
+    assert html.contains("&lt;b&gt;")
+    assert html.contains("<span class=\"k\">const</span>")
+}

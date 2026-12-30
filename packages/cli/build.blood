@@ -1,0 +1,207 @@
+/// From a folder of MDX to a folder of HTML.
+namespace bloodpress.cli
+
+pub struct Job {
+    pub root: str
+    /// Where `style.css`, `finder.wasm` and the scripts of blood-web are.
+    pub share: str
+    pub settings: Settings
+    pub out: str
+    pub dev: bool = false
+}
+
+pub struct Prepared {
+    pub source: bloodpress.Source
+    pub drawn: Vec<bloodpress.Rendered> = []
+    pub problems: Vec<bloodpress.Problem> = []
+}
+
+/// Every file below `dir` that Bloodpress reads.
+pub fn read_files(dir: str) -> Vec<bloodpress.File> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let out: Vec<bloodpress.File> = []
+    collect(dir, "", mut out)?
+    out
+}
+
+priv fn collect(dir: str, prefix: str, mut out: Vec<bloodpress.File>) needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    for e in std.sys.Fs.list(dir)? {
+        if e.name.starts_with(".") { continue }
+        let path = std.path.join(dir, e.name)
+        if e.kind is .Dir {
+            collect(path, "$prefix${e.name}/", mut out)?
+        } else if bloodpress.is_page(e.name) || e.name == "meta.json" {
+            out.push(bloodpress.File { path: "$prefix${e.name}", text: std.sys.Fs.read_text(path)? })
+        }
+    }
+}
+
+/// Reads and draws all pages and checks their links, without writing anything.
+pub fn prepare(job: Job) -> Prepared needs { std.sys.Fs, bloodpress.Components } fails { std.sys.IoError, std.Malformed } {
+    let source = bloodpress.load(read_files(std.path.join(job.root, job.settings.content))?, job.settings.route)
+    let problems = source.problems.clone()
+    let drawn: Vec<bloodpress.Rendered> = []
+    for p in source.pages {
+        let r = bloodpress.render(p.doc) catch {
+            bloodpress.mdx.SyntaxError { line, message } => {
+                problems.push(bloodpress.Problem { file: p.file.clone(), line, message })
+                bloodpress.Rendered {}
+            },
+        }
+        drawn.push(move r)
+    }
+    let ready = Prepared { source: move source, drawn: move drawn, problems: move problems }
+    let wrong: Vec<bloodpress.Problem> = []
+    let linked: Vec<str> = []
+    for i in 0..ready.source.pages.len() { linked.push(with_links(ready, i, job.settings.base_path, mut wrong)) }
+    for i in 0..linked.len() { ready.drawn[i].html = linked[i].clone() }
+    // While a page is missing for its mistakes, links to it are not mistakes too.
+    if !ready.problems.is_empty() { return ready }
+    for p in wrong { ready.problems.push(p.clone()) }
+    ready
+}
+
+/// The HTML of page `i` with each link leading to a page, and `base` before each address of the site.
+priv fn with_links(ready: Prepared, i: u64, base: str, mut problems: Vec<bloodpress.Problem>) -> str {
+    let p = ready.source.pages[i]
+    let html = ready.drawn[i].html
+    let out = ""
+    let at: u64 = 0
+    while bloodpress.html.seek(html, "<", at) is .Some(start) {
+        let end = std.num.min(bloodpress.html.seek(html, ">", start) ?? html.len(), html.len())
+        let tag = html[start..end].clone()
+        let name = if tag.starts_with("<a ") { " href=\"" } else if tag.starts_with("<img ") { " src=\"" } else { "" }
+        let found: Option<u64> = if name.is_empty() { .None } else { bloodpress.html.seek(tag, name, 0) }
+        if found is .Some(k) {
+            let from = k + name.len()
+            let to = bloodpress.html.seek(tag, "\"", from) ?? tag.len()
+            let href = bloodpress.html.unescape(tag[from..to].clone())
+            let target = href.clone()
+            if tag.starts_with("<a ") {
+                match ready.source.resolve(href, p.file) {
+                    .Some(t) => {
+                        if !has_anchor(ready, t, i) { problems.push(bloodpress.Problem { file: p.file.clone(), line: line_of(p, href), message: "`$href` leads to a heading that is not there." }) }
+                        target = t
+                    },
+                    .None => problems.push(bloodpress.Problem { file: p.file.clone(), line: line_of(p, href), message: "`$href` leads to no page." }),
+                }
+            }
+            if target.starts_with("/") && !target.starts_with("//") { target = "$base$target" }
+            out.push(html[at..start + from])
+            out.push(bloodpress.html.escape(target))
+            at = start + to
+        } else {
+            out.push(html[at..end])
+            at = end
+        }
+    }
+    out.push(html[at..])
+    out
+}
+
+priv fn has_anchor(ready: Prepared, url: str, here: u64) -> bool {
+    let cut = bloodpress.html.seek(url, "#", 0) ?? return true
+    let id = url[cut + 1..].clone()
+    let page = if cut == 0 { here } else { ready.source.find(url[..cut]) ?? return true }
+    if id.is_empty() || ready.drawn[page].html.contains(" id=\"${bloodpress.html.escape(id)}\"") { return true }
+    false
+}
+
+/// The line of the file on which `text` is first written.
+priv fn line_of(p: bloodpress.Page, text: str) -> u64 {
+    let lines = p.body.split("\n")
+    for i in 0..lines.len() {
+        if lines[i].contains(text) { return p.line + i }
+    }
+    p.line
+}
+
+/// Where the Markdown of a page is served, for agents.
+pub fn markdown_url(url: str) -> str { if url == "/" { "/index.md" } else { "$url.md" } }
+
+/// Writes the site. Call it only when `ready.problems` is empty.
+pub fn write(job: Job, ready: Prepared) -> web.build.Report needs { std.sys.Fs } fails { std.sys.IoError } {
+    let set = job.settings
+    let site = web.build.Site.new(job.out)
+    site.clean = true
+    site.origin = set.origin.clone()
+    site.base_path = set.base_path.clone()
+    site.emit_sitemap = !set.origin.is_empty()
+    site.tap_file = "${job.share}/blood-tap.min.js"
+    site.runtime_file = "${job.share}/blood-boot.min.js"
+    let public = std.path.join(job.root, "public")
+    if std.sys.Fs.exists(public)? { site.public_dir = public }
+
+    let rows: Vec<bloodpress.search.Row> = []
+    for i in 0..ready.source.pages.len() {
+        let p = ready.source.pages[i]
+        rows.push(bloodpress.search.Row { url: site.url(p.url), page: p.title.clone(), heading: "", text: p.description.clone() })
+        for s in ready.drawn[i].sections {
+            let url = site.url(p.url)
+            if !s.id.is_empty() { url = "$url#${s.id}" }
+            rows.push(bloodpress.search.Row { url, page: p.title.clone(), heading: s.heading.clone(), text: s.text.clone() })
+        }
+    }
+    let assets = bloodpress.ui.Assets {
+        css: site.add_asset("style.css", "${job.share}/style.css")?,
+        theme_js: site.add_asset("theme.js", "${job.share}/theme.js")?,
+        search_wasm: site.add_asset("finder.wasm", "${job.share}/finder.wasm")?,
+        search_index: site.add_asset_bytes("search.txt", std.bytes.of_str(bloodpress.search.encode(rows))),
+        reload_js: if job.dev { site.add_asset("reload.js", "${job.share}/reload.js")? } else { "" },
+    }
+    let order = ready.source.order()
+    let home = if order.is_empty() { "/" } else { order[0].clone() }
+    let frame = bloodpress.ui.Frame { site: set.title.clone(), home: home.clone(), links: set.links.clone(), assets: move assets, base: set.base_path.clone() }
+
+    let index = "# ${set.title}\n\n"
+    if !set.description.is_empty() { index.push("> ${set.description}\n\n") }
+    let full = ""
+    for i in 0..ready.source.pages.len() {
+        let p = ready.source.pages[i]
+        let markdown = markdown_url(p.url)
+        let html = bloodpress.ui.page(frame, bloodpress.ui.View {
+            title: p.title.clone(),
+            description: p.description.clone(),
+            url: p.url.clone(),
+            canonical: if set.origin.is_empty() { "" } else { site.canonical(p.url) },
+            html: ready.drawn[i].html.clone(),
+            headings: ready.drawn[i].headings.clone(),
+            entries: ready.source.entries.clone(),
+            before: beside(ready.source, order, p.url, false),
+            after: beside(ready.source, order, p.url, true),
+            markdown: site.url(markdown),
+        })
+        site.add_html(p.url, html)
+        let text = "# ${p.title}\n\n"
+        if !p.description.is_empty() { text.push("> ${p.description}\n\n") }
+        text.push(p.body.trim())
+        text.push("\n")
+        site.add_raw(markdown[1..].clone(), text)
+        full.push("$text\n")
+    }
+    for url in order {
+        if ready.source.find(url) is .Some(i) {
+            let p = ready.source.pages[i]
+            let note = if p.description.is_empty() { "" } else { ": ${p.description}" }
+            index.push("- [${p.title}](${site.canonical(markdown_url(url))})$note\n")
+        }
+    }
+    site.add_raw("llms.txt", index)
+    site.add_raw("llms-full.txt", full)
+    site.add_html("/404.html", bloodpress.ui.page(frame, bloodpress.ui.View { title: "Page not found", html: "<p>There is no page at this address.</p>", entries: ready.source.entries.clone(), noindex: true }), web.build.PageOptions { in_sitemap: false })
+    if home != "/" && ready.source.find("/") is .None {
+        let to = bloodpress.html.escape(site.url(home))
+        site.add_html("/", "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>${bloodpress.html.escape(set.title)}</title><meta http-equiv=\"refresh\" content=\"0; url=$to\"></head><body><a href=\"$to\">${bloodpress.html.escape(set.title)}</a></body></html>", web.build.PageOptions { in_sitemap: false })
+    }
+    site.build()?
+}
+
+priv fn beside(s: bloodpress.Source, order: Vec<str>, url: str, after: bool) -> Option<bloodpress.ui.Link> {
+    for i in 0..order.len() {
+        if order[i] != url { continue }
+        if (after && i + 1 >= order.len()) || (!after && i == 0) { return .None }
+        let next = order[if after { i + 1 } else { i - 1 }].clone()
+        let at = s.find(next) ?? return .None
+        return .Some(bloodpress.ui.Link { title: s.pages[at].title.clone(), url: next })
+    }
+    .None
+}

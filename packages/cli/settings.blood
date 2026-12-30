@@ -1,0 +1,60 @@
+/// `bloodpress.json`. Every setting may be left out.
+namespace bloodpress.cli
+
+@derive(std.Json)
+priv struct SettingsFile {
+    title: Option<str>
+    description: Option<str>
+    origin: Option<str>
+    basePath: Option<str>
+    content: Option<str>
+    route: Option<str>
+    output: Option<str>
+    links: Option<Vec<SettingsLink>>
+}
+
+@derive(std.Json)
+priv struct SettingsLink {
+    title: str
+    url: str
+}
+
+pub struct Settings {
+    pub title: str = "Docs"
+    pub description: str = ""
+    /// Such as `https://example.com`. Without it there is no sitemap.
+    pub origin: str = ""
+    /// Such as `/repo`, when the site is in a folder of its host.
+    pub base_path: str = ""
+    pub content: str = "content"
+    /// What the addresses of pages start with.
+    pub route: str = "/docs"
+    pub output: str = "dist"
+    pub links: Vec<bloodpress.ui.Link> = []
+}
+
+@derive(Eq, Show)
+pub struct Refusal { pub message: str }
+
+pub fn read_settings(text: str) -> Settings fails { Refusal } {
+    let f = std.json.decode<SettingsFile>(text) catch { _ => fail Refusal { message: "bloodpress.json: this is not JSON with the settings of Bloodpress." } }
+    let base = Settings {}
+    let links: Vec<bloodpress.ui.Link> = []
+    for l in f.links ?? [] { links.push(bloodpress.ui.Link { title: l.title.clone(), url: l.url.clone() }) }
+    let out = Settings {
+        title: f.title ?? base.title,
+        description: f.description ?? "",
+        origin: without_slash(f.origin ?? ""),
+        base_path: without_slash(f.basePath ?? ""),
+        content: without_slash(f.content ?? base.content),
+        route: f.route ?? base.route,
+        output: without_slash(f.output ?? base.output),
+        links: move links,
+    }
+    if out.route != "/" { out.route = without_slash(out.route) }
+    if !out.route.starts_with("/") { fail Refusal { message: "bloodpress.json: `route` must start with `/`." } }
+    if !out.base_path.is_empty() && !out.base_path.starts_with("/") { fail Refusal { message: "bloodpress.json: `basePath` must start with `/`." } }
+    out
+}
+
+priv fn without_slash(s: str) -> str { if s.ends_with("/") { s[..s.len() - 1].clone() } else { s.clone() } }

@@ -1,0 +1,17 @@
+---
+title: Settings
+description: What bloodpress.json can hold. All of it may be left out.
+---
+
+<TypeTable>
+  <Type name="title" type="string" default="Docs">The name of the site.</Type>
+  <Type name="description" type="string">One sentence, for `llms.txt`.</Type>
+  <Type name="origin" type="string">Such as `https://example.com`. The sitemap and canonical links need it.</Type>
+  <Type name="basePath" type="string">Such as `/repo`, when the site is in a folder of its host.</Type>
+  <Type name="content" type="string" default="content">The folder of pages.</Type>
+  <Type name="route" type="string" default="/docs">What addresses start with. `/` puts the pages at the root.</Type>
+  <Type name="output" type="string" default="dist">Where `build` writes. The folder is replaced each time.</Type>
+  <Type name="links" type="{ title, url }[]">Links at the top of each page.</Type>
+</TypeTable>
+
+Files in `public` are copied as they are.

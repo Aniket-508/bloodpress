@@ -1,0 +1,465 @@
+/// The MDX reader. A page is Markdown in which each component stands as a numbered slot, with the
+/// components beside it, so what draws them (Blood today, React later) is decided elsewhere.
+namespace bloodpress.mdx
+
+/// What a prop holds. Only plain data, so the same props can be handed to any renderer.
+@derive(Eq, Show)
+pub enum Value {
+    Text { text: str }
+    Number { text: str }
+    Bool { value: bool }
+    List { items: Vec<str> }
+}
+
+@derive(Eq, Show)
+pub struct Prop {
+    pub name: str
+    pub value: Value
+}
+
+/// One use of a component. A fenced code block is one too, called `CodeBlock`.
+pub struct Element {
+    pub name: str
+    pub props: Vec<Prop> = []
+    pub children: Document = Document {}
+    /// The text of a code block, as it was written.
+    pub code: str = ""
+    /// Counted from 1 in the file.
+    pub line: u64 = 0
+    pub inline: bool = false
+}
+
+pub struct Document {
+    /// Markdown, with `slot(i)` where `elements[i]` stands.
+    pub text: str = ""
+    pub elements: Vec<Element> = []
+}
+
+@derive(Eq, Show)
+pub struct SyntaxError {
+    pub line: u64
+    pub message: str
+}
+
+/// What stands for `elements[index]` in `Document.text`: private-use characters, which no page needs.
+pub fn slot(index: u64) -> str { "\u{E000}$index\u{E001}" }
+
+pub fn Element.prop(e: Element, name: str) -> Option<Value> {
+    for p in e.props {
+        if p.name == name { return .Some(p.value.clone()) }
+    }
+    .None
+}
+
+/// A prop as text, or `fallback` when it is missing.
+pub fn Element.text(e: Element, name: str, fallback: str = "") -> str {
+    match e.prop(name) {
+        .Some(.Text { text }) => text,
+        .Some(.Number { text }) => text,
+        .Some(.Bool { value }) => if value { "true" } else { "false" },
+        .Some(.List { items }) => std.text.join(items, ", "),
+        .None => fallback.clone(),
+    }
+}
+
+pub fn Element.flag(e: Element, name: str) -> bool {
+    match e.prop(name) {
+        .Some(.Bool { value }) => value,
+        .Some(.Text { text }) => text == "true",
+        _ => false,
+    }
+}
+
+pub fn Element.list(e: Element, name: str) -> Vec<str> {
+    match e.prop(name) {
+        .Some(.List { items }) => items,
+        .Some(.Text { text }) => [text],
+        _ => [],
+    }
+}
+
+priv struct Reader {
+    src: str
+    at: u64 = 0
+    line: u64 = 1
+}
+
+/// Reads `src`, whose first line is line `line` of its file.
+pub fn parse(src: str, line: u64 = 1) -> Document fails { SyntaxError } {
+    let r = Reader { src: src.replace("\r\n", "\n"), line }
+    read_until(mut r, "", line)?
+}
+
+priv fn peek(r: Reader, ahead: u64 = 0) -> u8 {
+    if r.at + ahead < r.src.len() { r.src.byte(r.at + ahead) } else { 0 }
+}
+
+priv fn step(mut r: Reader, n: u64 = 1) {
+    for _ in 0..n {
+        if r.at >= r.src.len() { return }
+        if r.src.byte(r.at) == '\n' { r.line = r.line + 1 }
+        r.at = r.at + 1
+    }
+}
+
+priv fn is_upper(c: u8) -> bool { c >= 'A' && c <= 'Z' }
+priv fn is_name(c: u8) -> bool { is_upper(c) || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '-' || c == '.' }
+priv fn is_space(c: u8) -> bool { c == ' ' || c == '\t' || c == '\n' }
+priv fn skip_space(mut r: Reader) { while is_space(peek(r)) { step(mut r) } }
+
+priv fn run_of(r: Reader, c: u8) -> u64 {
+    let n: u64 = 0
+    while peek(r, n) == c { n = n + 1 }
+    n
+}
+
+/// Whether only blanks were written since the last line break in `out`.
+priv fn at_line_start(out: std.bytes.Bytes) -> bool {
+    let b = out.view_of()
+    let i = b.len()
+    while i > 0 {
+        let c = b[i - 1]
+        if c == '\n' { return true }
+        if c != ' ' && c != '\t' { return false }
+        i = i - 1
+    }
+    true
+}
+
+priv fn rest_of_line_blank(r: Reader) -> bool {
+    let n: u64 = 0
+    while peek(r, n) == ' ' || peek(r, n) == '\t' { n = n + 1 }
+    r.at + n >= r.src.len() || peek(r, n) == '\n'
+}
+
+/// The current line, from the cursor.
+priv fn line_here(r: Reader) -> str {
+    let end = r.src.find_from("\n", r.at) ?? r.src.len()
+    r.src[r.at..end].clone()
+}
+
+priv fn is_module_code(line: str) -> bool {
+    if line.starts_with("import ") {
+        let rest = line[7..].trim()
+        return rest.starts_with("{") || rest.starts_with("*") || rest.starts_with("\"") || rest.starts_with("'") || rest.contains(" from ")
+    }
+    if !line.starts_with("export ") { return false }
+    let rest = line[7..].trim()
+    for word in ["const ", "let ", "var ", "function ", "default ", "async ", "class ", "type ", "interface ", "{", "*"] {
+        if rest.starts_with(word) { return true }
+    }
+    false
+}
+
+/// Puts the slot of a new element in `out`. One that has its line to itself is kept apart from the
+/// Markdown around it by blank lines, at the indentation it was written with.
+priv fn place(mut out: std.bytes.Bytes, mut elements: Vec<Element>, move e: Element) {
+    let mark = slot(elements.len())
+    if e.inline {
+        out.push_str(mark)
+    } else {
+        let b = out.view_of()
+        let start = b.len()
+        while start > 0 && b[start - 1] != '\n' { start = start - 1 }
+        let indent = b[start..].to_vec()
+        out.truncate(start)
+        out.push_str("\n")
+        out.push_bytes(indent)
+        out.push_str(mark)
+        out.push_str("\n")
+    }
+    elements.push(move e)
+}
+
+/// Reads Markdown up to `</closing>`, or to the end when `closing` is empty.
+priv fn read_until(mut r: Reader, closing: str, opened: u64) -> Document fails { SyntaxError } {
+    let out = std.bytes.Bytes.new()
+    let elements: Vec<Element> = []
+    while r.at < r.src.len() {
+        let c = peek(r)
+        if at_line_start(out) {
+            let ticks = run_of(r, '`')
+            let tildes = run_of(r, '~')
+            if ticks >= 3 || tildes >= 3 {
+                let e = read_fence(mut r, if ticks >= 3 { '`' } else { '~' }, std.num.max(ticks, tildes), column(out))?
+                place(mut out, mut elements, move e)
+                continue
+            }
+            if (c == 'i' || c == 'e') && is_module_code(line_here(r)) {
+                fail SyntaxError { line: r.line, message: "`import` and `export` need React support, which is not available yet. Built-in components work without an import." }
+            }
+        }
+        if c == '\\' {
+            out.push_byte(c)
+            step(mut r)
+            if r.at < r.src.len() && peek(r) != '\n' { copy_byte(mut r, mut out) }
+        } else if c == '`' {
+            copy_code_span(mut r, mut out)
+        } else if c == '{' {
+            read_expression(mut r, mut out)?
+        } else if c == '<' && peek(r, 1) == '/' && is_upper(peek(r, 2)) {
+            let line = r.line
+            step(mut r, 2)
+            let name = read_name(mut r)
+            skip_space(mut r)
+            if peek(r) != '>' { fail SyntaxError { line, message: "`</$name` is not closed with `>`." } }
+            if name != closing {
+                let message = if closing.is_empty() { "`</$name>` closes nothing." } else { "`</$name>` was found where `</$closing>`, opened on line $opened, was expected." }
+                fail SyntaxError { line, message }
+            }
+            step(mut r)
+            return Document { text: dedent(out.to_str() ?? ""), elements: move elements }
+        } else if c == '<' && is_upper(peek(r, 1)) {
+            let own_line = at_line_start(out)
+            let e = read_element(mut r)?
+            e.inline = !(own_line && rest_of_line_blank(r))
+            place(mut out, mut elements, move e)
+        } else if c == '<' && peek(r, 1) == '>' {
+            fail SyntaxError { line: r.line, message: "Fragments, `<>`, are not supported." }
+        } else {
+            copy_byte(mut r, mut out)
+        }
+    }
+    if !closing.is_empty() { fail SyntaxError { line: opened, message: "`<$closing>` is never closed. Add `</$closing>`, or write `<$closing />`." } }
+    Document { text: out.to_str() ?? "", elements: move elements }
+}
+
+priv fn copy_byte(mut r: Reader, mut out: std.bytes.Bytes) {
+    // The two characters slots are made of are dropped, so that no page can write a slot itself.
+    if peek(r) == 0xEE && peek(r, 1) == 0x80 && (peek(r, 2) == 0x80 || peek(r, 2) == 0x81) {
+        step(mut r, 3)
+        return
+    }
+    out.push_byte(peek(r))
+    step(mut r)
+}
+
+/// How far the cursor is indented on its line.
+priv fn column(out: std.bytes.Bytes) -> u64 {
+    let b = out.view_of()
+    let n: u64 = 0
+    while n < b.len() && b[b.len() - 1 - n] != '\n' { n = n + 1 }
+    n
+}
+
+priv fn copy_code_span(mut r: Reader, mut out: std.bytes.Bytes) {
+    let n = run_of(r, '`')
+    let at = r.at + n
+    let end = r.src.len()
+    // The span ends at a run of the same length in the same paragraph. Without one the ticks are text.
+    let close = at
+    let found = false
+    while close < end && !found {
+        if r.src.byte(close) == '`' {
+            let m: u64 = 0
+            while close + m < end && r.src.byte(close + m) == '`' { m = m + 1 }
+            close = close + m
+            found = m == n
+        } else {
+            if r.src.byte(close) == '\n' && close + 1 < end && r.src.byte(close + 1) == '\n' { break }
+            close = close + 1
+        }
+    }
+    let stop = if found { close } else { at }
+    while r.at < stop { copy_byte(mut r, mut out) }
+}
+
+priv fn read_fence(mut r: Reader, mark: u8, n: u64, indent: u64) -> Element fails { SyntaxError } {
+    let line = r.line
+    step(mut r, n)
+    let info = line_here(r).trim()
+    while r.at < r.src.len() && peek(r) != '\n' { step(mut r) }
+    step(mut r)
+    let code = ""
+    let closed = false
+    while r.at < r.src.len() && !closed {
+        let text = line_here(r)
+        let m: u64 = 0
+        let bare = text.trim()
+        while m < bare.len() && bare.byte(m) == mark { m = m + 1 }
+        if m >= n && m == bare.len() {
+            closed = true
+            step(mut r, text.len())
+        } else {
+            let cut: u64 = 0
+            while cut < indent && cut < text.len() && (text.byte(cut) == ' ' || text.byte(cut) == '\t') { cut = cut + 1 }
+            code.push(text[cut..])
+            code.push("\n")
+            step(mut r, text.len() + 1)
+        }
+    }
+    if !closed { fail SyntaxError { line, message: "This code block is never closed." } }
+    Element { name: "CodeBlock", props: fence_props(info), code, line }
+}
+
+/// `ts title="a.ts" {1,3-4}` as props: `lang`, `title`, `lines`, and a flag for each bare word.
+priv fn fence_props(info: str) -> Vec<Prop> {
+    let r = Reader { src: info.clone() }
+    let props: Vec<Prop> = []
+    while r.at < r.src.len() && !is_space(peek(r)) && peek(r) != '{' { step(mut r) }
+    let lang = r.src[..r.at].clone()
+    props.push(Prop { name: "lang", value: .Text(lang) })
+    while r.at < r.src.len() {
+        skip_space(mut r)
+        if peek(r) == '{' {
+            let end = r.src.find_from("}", r.at) ?? r.src.len()
+            props.push(Prop { name: "lines", value: .Text(r.src[r.at + 1..end].clone()) })
+            r.at = std.num.min(end + 1, r.src.len())
+            continue
+        }
+        let name = read_name(mut r)
+        if name.is_empty() { step(mut r); continue }
+        if peek(r) == '=' && (peek(r, 1) == '"' || peek(r, 1) == '\'') {
+            step(mut r)
+            props.push(Prop { name, value: .Text(read_quoted(mut r) ?? "") })
+        } else {
+            props.push(Prop { name, value: .Bool(true) })
+        }
+    }
+    props
+}
+
+priv fn read_name(mut r: Reader) -> str {
+    let start = r.at
+    while is_name(peek(r)) { step(mut r) }
+    r.src[start..r.at].clone()
+}
+
+/// A string in quotes, from its first quote. `\` escapes the next character.
+priv fn read_quoted(mut r: Reader) -> str fails { SyntaxError } {
+    let line = r.line
+    let quote = peek(r)
+    step(mut r)
+    let out = std.bytes.Bytes.new()
+    while r.at < r.src.len() && peek(r) != quote {
+        if peek(r) == '\\' && (peek(r, 1) == quote || peek(r, 1) == '\\') { step(mut r) }
+        copy_byte(mut r, mut out)
+    }
+    if r.at >= r.src.len() { fail SyntaxError { line, message: "This string is never closed." } }
+    step(mut r)
+    out.to_str() ?? ""
+}
+
+priv fn read_element(mut r: Reader) -> Element fails { SyntaxError } {
+    let line = r.line
+    step(mut r)
+    let name = read_name(mut r)
+    let props: Vec<Prop> = []
+    while true {
+        skip_space(mut r)
+        let c = peek(r)
+        if c == '/' && peek(r, 1) == '>' {
+            step(mut r, 2)
+            return Element { name, props: move props, line }
+        }
+        if c == '>' {
+            step(mut r)
+            let children = read_until(mut r, name, line)?
+            return Element { name, props: move props, children: move children, line }
+        }
+        if c == '{' { fail SyntaxError { line: r.line, message: "`{...props}` needs React support, which is not available yet." } }
+        let key = read_name(mut r)
+        if key.is_empty() { fail SyntaxError { line: r.line, message: "The tag `<$name` is not closed, or has a prop that cannot be read." } }
+        for p in props {
+            if p.name == key { fail SyntaxError { line: r.line, message: "`$key` is written twice on `<$name>`." } }
+        }
+        skip_space(mut r)
+        let value: Value = .Bool(true)
+        if peek(r) == '=' {
+            step(mut r)
+            skip_space(mut r)
+            value = read_value(mut r, key)?
+        }
+        props.push(Prop { name: key, value })
+    }
+    Element { name, line }
+}
+
+priv fn read_value(mut r: Reader, key: str) -> Value fails { SyntaxError } {
+    if peek(r) == '"' || peek(r) == '\'' { return .Text(read_quoted(mut r)?) }
+    if peek(r) != '{' { fail SyntaxError { line: r.line, message: "The value of `$key` must be in quotes or braces." } }
+    step(mut r)
+    skip_space(mut r)
+    let value: Value = .Bool(true)
+    if peek(r) == '[' {
+        step(mut r)
+        let items: Vec<str> = []
+        skip_space(mut r)
+        while peek(r) != ']' {
+            match read_plain(mut r, key)? {
+                .Text { text } => items.push(text),
+                .Number { text } => items.push(text),
+                .Bool { value: b } => items.push(if b { "true" } else { "false" }),
+                .List { .. } => (),
+            }
+            skip_space(mut r)
+            if peek(r) == ',' { step(mut r); skip_space(mut r) } else if peek(r) != ']' { fail not_plain(r, key) }
+        }
+        step(mut r)
+        value = .List(items)
+    } else {
+        value = read_plain(mut r, key)?
+    }
+    skip_space(mut r)
+    if peek(r) != '}' { fail not_plain(r, key) }
+    step(mut r)
+    value
+}
+
+priv fn not_plain(r: Reader, key: str) -> SyntaxError {
+    SyntaxError { line: r.line, message: "`$key` must be text, a number, `true`, `false`, or a list of these. Other expressions need React support, which is not available yet." }
+}
+
+priv fn read_plain(mut r: Reader, key: str) -> Value fails { SyntaxError } {
+    let c = peek(r)
+    if c == '"' || c == '\'' { return .Text(read_quoted(mut r)?) }
+    if c == '`' {
+        let text = read_quoted(mut r)?
+        if text.contains("$${") { fail not_plain(r, key) }
+        return .Text(text)
+    }
+    let word = read_name(mut r)
+    if word == "true" { return .Bool(true) }
+    if word == "false" { return .Bool(false) }
+    let _ = std.num.parse_f64(word) catch { std.Malformed { .. } => fail not_plain(r, key) }
+    .Number(word)
+}
+
+/// `{/* a comment */}` and `{"text"}` are read. Anything else is JavaScript.
+priv fn read_expression(mut r: Reader, mut out: std.bytes.Bytes) fails { SyntaxError } {
+    let line = r.line
+    step(mut r)
+    skip_space(mut r)
+    if peek(r) == '/' && peek(r, 1) == '*' {
+        let end = r.src.find_from("*/", r.at) catch { _ => fail SyntaxError { line, message: "This comment is never closed." } }
+        step(mut r, end + 2 - r.at)
+        skip_space(mut r)
+    } else if peek(r) == '"' || peek(r) == '\'' {
+        out.push_str(read_quoted(mut r)?)
+        skip_space(mut r)
+    } else {
+        fail SyntaxError { line, message: "JavaScript in braces needs React support, which is not available yet. To write a brace, put `\\` before it." }
+    }
+    if peek(r) != '}' { fail SyntaxError { line, message: "JavaScript in braces needs React support, which is not available yet." } }
+    step(mut r)
+}
+
+/// Takes away the indentation that all lines share, so indented children are not read as code.
+priv fn dedent(text: str) -> str {
+    let lines = text.split("\n")
+    let least: u64 = std.u64.MAX
+    for i in 0..lines.len() {
+        if lines[i].trim().is_empty() || (i == 0 && !text.starts_with(" ")) { continue }
+        let n: u64 = 0
+        while lines[i].byte(n) == ' ' || lines[i].byte(n) == '\t' { n = n + 1 }
+        least = std.num.min(least, n)
+    }
+    if least == 0 || least == std.u64.MAX { return text.clone() }
+    let out: Vec<str> = []
+    for line in lines {
+        let n: u64 = 0
+        while n < least && n < line.len() && (line.byte(n) == ' ' || line.byte(n) == '\t') { n = n + 1 }
+        out.push(line[n..].clone())
+    }
+    std.text.join(out, "\n")
+}
