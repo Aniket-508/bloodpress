@@ -19,7 +19,7 @@ pub fn escape(s: str) -> str {
 /// Undoes `escape`, for text taken from HTML that Bloodpress wrote.
 pub fn unescape(s: str) -> str {
     if !s.contains("&") { return s.clone() }
-    s.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&#39;", "'").replace("&amp;", "&")
+    s.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&#39;", "'").replace("&#x27;", "'").replace("&amp;", "&")
 }
 
 /// The text of `html`, without tags, buttons and SVG, and with runs of blanks made one.

@@ -66,6 +66,13 @@ test "links to a page with a mistake are not reported beside the mistake" {
     }
 }
 
+test "an apostrophe in an address survives" {
+    provide { std.sys.MemFs, bloodpress.ui.BuiltIn } {
+        put("/w", "content/index.mdx", "[a](https://x.y/it's?a=1&b=2)")?
+        assert prepare(job("/w"))?.drawn[0].html.contains("href=\"https://x.y/it's?a=1&amp;b=2\"")
+    }
+}
+
 test "only files of the site are served" {
     provide { std.sys.MemFs } {
         put("/w", "dist/docs/index.html", "x")?
