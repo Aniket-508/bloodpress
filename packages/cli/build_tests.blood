@@ -11,7 +11,7 @@ priv fn put(root: str, path: str, text: str) needs { std.sys.Fs } fails { std.sy
 }
 
 priv fn put_share(root: str) needs { std.sys.Fs } fails { std.sys.IoError } {
-    for name in ["style.css", "theme.js", "finder.wasm", "blood-tap.min.js", "blood-boot.min.js"] { put(root, "share/$name", "x")? }
+    for name in ["style.css", "theme.js", "icon.svg", "finder.wasm", "blood-tap.min.js", "blood-boot.min.js"] { put(root, "share/$name", "x")? }
 }
 
 test "a folder of pages becomes a site" {
@@ -25,6 +25,7 @@ test "a folder of pages becomes a site" {
         let _ = write(j, ready)?
         let start = std.sys.Fs.read_text("/w/dist/docs/index.html")?
         assert start.contains("href=\"/x/docs/guide/more#why\"")
+        assert start.contains("/x/assets/icon.")
         assert std.sys.Fs.read_text("/w/dist/docs/guide/more/index.html")?.contains("bp-badge")
         assert std.sys.Fs.read_text("/w/dist/docs/guide/more.md")?.contains("<Badge>x</Badge>")
         assert std.sys.Fs.read_text("/w/dist/llms.txt")?.contains("(https://a.b/x/docs/guide/more.md)")

@@ -10,6 +10,8 @@ pub struct Link {
 pub struct Assets {
     pub css: str = ""
     pub theme_js: str = ""
+    /// Empty when the site has a `favicon.ico` of its own.
+    pub icon: str = ""
     pub search_wasm: str = ""
     pub search_index: str = ""
     /// Reloads the page when it changes. Only while developing.
@@ -45,7 +47,7 @@ pub fn page(f: Frame, p: View) -> str {
     if !f.assets.reload_js.is_empty() { more.push(web.Head.Tag.script(f.assets.reload_js)) }
     if !p.markdown.is_empty() { more.push(web.Head.Tag.link("alternate", p.markdown).attr("type", "text/markdown")) }
     let title = if p.title == f.site { f.site.clone() } else { "${p.title} | ${f.site}" }
-    let head = web.Head { title, description: p.description, canonical: p.canonical, color_scheme: "light dark", styles: [f.assets.css.clone()], more: move more, noindex: p.noindex }
+    let head = web.Head { title, description: p.description, canonical: p.canonical, icon: f.assets.icon, color_scheme: "light dark", styles: [f.assets.css.clone()], more: move more, noindex: p.noindex }
     web.render_page(head) { v =>
         v.link("#content", class: "bp-skip") { v => v.text("Skip to content") }
         top_bar(f, mut v)

@@ -144,6 +144,7 @@ pub fn write(job: Job, ready: Prepared) -> web.build.Report needs { std.sys.Fs }
     let assets = bloodpress.ui.Assets {
         css: site.add_asset("style.css", "${job.share}/style.css")?,
         theme_js: site.add_asset("theme.js", "${job.share}/theme.js")?,
+        icon: if std.sys.Fs.exists(std.path.join(public, "favicon.ico"))? { "" } else { site.add_asset("icon.svg", "${job.share}/icon.svg")? },
         search_wasm: site.add_asset("finder.wasm", "${job.share}/finder.wasm")?,
         search_index: site.add_asset_bytes("search.txt", std.bytes.of_str(bloodpress.search.encode(rows))),
         reload_js: if job.dev { site.add_asset("reload.js", "${job.share}/reload.js")? } else { "" },
