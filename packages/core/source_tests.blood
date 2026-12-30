@@ -41,6 +41,12 @@ test "mistakes are reported with their file and line, and other pages still load
     assert s.problems[1].message.contains("`nope`")
 }
 
+test "a draft may keep its place in meta.json" {
+    let s = load([file("a.mdx", "---\ndraft: true\n---\n"), file("b.mdx"), file("later/c.mdx", "---\ndraft: true\n---\n"), file("meta.json", "{\"pages\": [\"a\", \"b\", \"later\"]}")])
+    assert s.problems.is_empty()
+    assert s.order() == ["/docs/b"]
+}
+
 test "links to files lead to pages" {
     let s = load([file("index.mdx"), file("guide/a.mdx"), file("guide/b.md")])
     assert s.resolve("./b.md#x", "guide/a.mdx") == .Some("/docs/guide/b#x")

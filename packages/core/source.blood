@@ -61,6 +61,8 @@ pub fn load(files: Vec<File>, base: str = "/docs") -> Source {
     let out = Source {}
     let metas: Map<str, Folder> = Map.new()
     let orders: Map<str, u64> = Map.new()
+    // Drafts and pages with mistakes. A `meta.json` may name them all the same.
+    let absent: Vec<str> = []
     let sorted = files.clone()
     sorted.sort_by { (a: File, b: File) -> Ordering => a.path.cmp(b.path) }
     for f in sorted {
@@ -76,7 +78,7 @@ pub fn load(files: Vec<File>, base: str = "/docs") -> Source {
         if !is_page(f.path) { continue }
         try {
             let split = bloodpress.frontmatter.read(f.text)?
-            if split.get("draft") == "true" { continue }
+            if split.get("draft") == "true" { absent.push(f.path.clone()); continue }
             let doc = mdx.parse(split.body, split.line)?
             let title = split.get("title")
             if title.is_empty() { title = title_from(stem_of(f.path), folder_of(f.path)) }
@@ -89,10 +91,13 @@ pub fn load(files: Vec<File>, base: str = "/docs") -> Source {
             if order != std.u64.MAX { orders.insert(f.path.clone(), order) }
             out.pages.push(Page { url, file: f.path.clone(), title, description: split.get("description"), body: split.body.clone(), line: split.line, doc: move doc })
         } catch {
-            mdx.SyntaxError { line, message } => out.problems.push(Problem { file: f.path.clone(), line, message }),
+            mdx.SyntaxError { line, message } => {
+                out.problems.push(Problem { file: f.path.clone(), line, message })
+                absent.push(f.path.clone())
+            },
         }
     }
-    let found = entries_in(out.pages, metas, orders, "", mut out.problems)
+    let found = entries_in(out.pages, metas, orders, absent, "", mut out.problems)
     out.entries = found
     out
 }
@@ -214,7 +219,7 @@ priv struct Item {
     entry: Entry
 }
 
-priv fn entries_in(pages: Vec<Page>, metas: Map<str, Folder>, orders: Map<str, u64>, folder: str, mut problems: Vec<Problem>) -> Vec<Entry> {
+priv fn entries_in(pages: Vec<Page>, metas: Map<str, Folder>, orders: Map<str, u64>, absent: Vec<str>, folder: str, mut problems: Vec<Problem>) -> Vec<Entry> {
     let items: Vec<Item> = []
     let prefix = if folder.is_empty() { "" } else { "$folder/" }
     let folders: Vec<str> = []
@@ -246,7 +251,7 @@ priv fn entries_in(pages: Vec<Page>, metas: Map<str, Folder>, orders: Map<str, u
         }
         if metas.get_view(path) is .Some(m) && !m.title.is_empty() { title = m.title.clone() }
         if title.is_empty() { title = title_from(sub, "") }
-        items.push(Item { name: sub.clone(), order, entry: .Folder { title, url, entries: entries_in(pages, metas, orders, path, mut problems) } })
+        items.push(Item { name: sub.clone(), order, entry: .Folder { title, url, entries: entries_in(pages, metas, orders, absent, path, mut problems) } })
     }
     items.sort_by { (a: Item, b: Item) -> Ordering => if a.order != b.order { a.order.cmp(b.order) } else { a.name.cmp(b.name) } }
 
@@ -262,14 +267,14 @@ priv fn entries_in(pages: Vec<Page>, metas: Map<str, Folder>, orders: Map<str, u
         } else {
             let hit = false
             for it in items { if it.name == want { out.push(it.entry.clone()); hit = true } }
-            // A page that could not be read is told of once, not again for its place here.
-            if !hit && !has_problem(problems, "$prefix$want") { problems.push(Problem { file: "${prefix}meta.json", line: 1, message: "`$want` is neither a page nor a folder here." }) }
+            if !hit && !holds_path(absent, "$prefix$want") { problems.push(Problem { file: "${prefix}meta.json", line: 1, message: "`$want` is neither a page nor a folder here." }) }
         }
     }
     out
 }
 
-priv fn has_problem(problems: Vec<Problem>, path: str) -> bool {
-    for p in problems { if p.file.starts_with("$path.") || p.file.starts_with("$path/") { return true } }
+/// Whether `paths` has the page `path`, or a page in the folder `path`.
+priv fn holds_path(paths: Vec<str>, path: str) -> bool {
+    for p in paths { if p.starts_with("$path/") || p == "$path.md" || p == "$path.mdx" { return true } }
     false
 }
