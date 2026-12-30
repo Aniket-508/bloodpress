@@ -1,0 +1,116 @@
+/// The program `bloodpress`.
+namespace bloodpress.cli
+
+priv const HELP: str = "Bloodpress makes a docs site from a folder of MDX.\n\n  bloodpress new [DIR]      Start a site\n  bloodpress dev [DIR]      Serve it, and build again after each change\n  bloodpress build [DIR]    Write it to the output folder\n  bloodpress check [DIR]    Check pages and links, and write nothing\n\n  --port N                  The port of `dev` (3000)\n"
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, bloodpress.ui.BuiltIn } {
+        try { run(std.os.args())? } catch {
+            Refusal { message } => { std.sys.Stdio.eprintln(message); 1 },
+            std.sys.IoError { .. } => { std.sys.Stdio.eprintln("A file could not be read or written, or the port is taken."); 1 },
+            std.Malformed { .. } => { std.sys.Stdio.eprintln("A file is not UTF-8 text."); 1 },
+            _ => { std.sys.Stdio.eprintln("The addresses of the server clash."); 1 },
+        }
+    }
+}
+
+priv fn run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Stdio, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, bloodpress.Components } fails { Refusal, http.RouteConflict, std.sys.IoError, std.Malformed } {
+    let words: Vec<str> = []
+    let port: u16 = 3000
+    let i: u64 = 0
+    while i < args.len() {
+        if args[i] == "--port" && i + 1 < args.len() {
+            let n = std.num.parse_u64(args[i + 1]) catch { _ => fail Refusal { message: "`--port` takes a number." } }
+            if n > 65535 { fail Refusal { message: "`--port` takes a number up to 65535." } }
+            port = n.to_u16()
+            i = i + 2
+            continue
+        }
+        if args[i].starts_with("-") && args[i] != "--help" { fail Refusal { message: "There is no option `${args[i]}`.\n\n$HELP" } }
+        words.push(args[i].clone())
+        i = i + 1
+    }
+    let command = if words.is_empty() { "--help" } else { words[0].clone() }
+    let root = if words.len() > 1 { words[1].clone() } else { "." }
+    match command {
+        "new" => { start_site(root)?; 0 },
+        "check" => {
+            let ready = prepare(job_for(root, false)?)?
+            if tell(ready) { return 1 }
+            std.sys.Stdio.eprintln("${ready.source.pages.len()} pages, no problems.")
+            0
+        },
+        "build" => if run_build(job_for(root, false)?)? { 0 } else { 1 },
+        "dev" => { serve(job_for(root, true)?, port)?; 0 },
+        "help" | "--help" => { std.sys.Stdio.write_out(HELP)?; 0 },
+        _ => fail Refusal { message: "There is no command `$command`.\n\n$HELP" },
+    }
+}
+
+/// Says what is wrong. `true` when something is.
+priv fn tell(ready: Prepared) -> bool needs { std.sys.Stdio } {
+    for p in ready.problems { std.sys.Stdio.eprintln("${p.file}:${p.line}: ${p.message}") }
+    !ready.problems.is_empty()
+}
+
+pub fn run_build(job: Job) -> bool needs { std.sys.Fs, std.sys.Stdio, bloodpress.Components } fails { std.sys.IoError, std.Malformed } {
+    let ready = prepare(job)?
+    if tell(ready) { return false }
+    let report = write(job, ready)?
+    for w in report.warnings { std.sys.Stdio.eprintln(w) }
+    std.sys.Stdio.eprintln("Built ${ready.source.pages.len()} pages in ${job.out}.")
+    true
+}
+
+priv fn job_for(root: str, dev: bool) -> Job needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { Refusal, std.sys.IoError, std.Malformed } {
+    let file = std.path.join(root, "bloodpress.json")
+    let settings = if std.sys.Fs.exists(file)? { read_settings(std.sys.Fs.read_text(file)?)? } else { Settings {} }
+    let content = std.path.join(root, settings.content)
+    if !std.sys.Fs.exists(content)? { fail Refusal { message: "There is no folder `$content`. `bloodpress new` starts a site." } }
+    let out = std.path.join(root, if dev { ".bloodpress/dev" } else { settings.output })
+    check_output(out, [root.clone(), content, std.path.join(root, "public")])?
+    Job { root: root.clone(), share: share_folder()?, settings, out, dev }
+}
+
+/// Refuses an output folder whose replacement would delete one of `sources`, or that is in the pages
+/// or the public files. `sources[0]` is the project, which may hold it.
+pub fn check_output(out: str, sources: Vec<str>) needs { std.sys.Fs } fails { Refusal, std.sys.IoError } {
+    let target = std.sys.Fs.resolve(out)?
+    for i in 0..sources.len() {
+        let source = std.sys.Fs.resolve(sources[i])?
+        if source == target || source.starts_with("$target/") || target == "/" || (i > 0 && target.starts_with("$source/")) {
+            fail Refusal { message: "bloodpress.json: `output` is replaced by each build, so it cannot be `$out`, which overlaps with your files. Use a folder of its own, such as `dist`." }
+        }
+    }
+}
+
+/// The folder `share/bloodpress` beside the `bin` that this program is in.
+priv fn share_folder() -> str needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { Refusal, std.sys.IoError } {
+    let places: Vec<str> = []
+    if std.sys.Env.var("BLOODPRESS_SHARE") is .Some(dir) { places.push(dir) }
+    let me = std.sys.Process.self_path()?
+    places.push(std.path.join(bloodpress.folder_of(bloodpress.folder_of(me)), "share/bloodpress"))
+    for dir in places { if std.sys.Fs.exists("$dir/finder.wasm")? { return dir.clone() } }
+    fail Refusal { message: "The files of Bloodpress were not found. Keep `bin` and `share` together, or set BLOODPRESS_SHARE to `share/bloodpress`." }
+}
+
+priv fn serve(job: Job, port: u16) needs { std.sys.Fs, std.sys.Stdio, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, bloodpress.Components } fails { http.RouteConflict, std.sys.IoError } {
+    let base = job.settings.base_path.clone()
+    provide { Project(job), http.SseHub.Memory(.{}), Reloader, Pages, http.WorkerLane.None, http.PipeLane.None } {
+        let _ = Watched.refresh()
+        let (srv, handle) = http.BoundServer.bind(.{ addr: http.LOOPBACK, port, tick_ms: .Some(LOOK_MS), drain_ms: 200u64 })?
+        defer handle.release()
+        std.sys.Stdio.eprintln("http://localhost:${srv.port()}$base")
+        srv.run()?
+    }
+}
+
+priv fn start_site(root: str) needs { std.sys.Fs, std.sys.Stdio } fails { Refusal, std.sys.IoError } {
+    let settings = std.path.join(root, "bloodpress.json")
+    let content = std.path.join(root, "content")
+    if std.sys.Fs.exists(settings)? || std.sys.Fs.exists(content)? { fail Refusal { message: "There is a site in `$root` already." } }
+    std.sys.Fs.make_dir_all(content)?
+    std.sys.write_text(settings, "{\n  \"title\": \"My docs\"\n}\n")?
+    std.sys.write_text(std.path.join(content, "index.mdx"), "---\ntitle: Welcome\ndescription: The first page of your docs.\n---\n\nEdit `content/index.mdx` to change this page.\n\n<Callout type=\"tip\" title=\"Components need no import\">\n  Use `<Callout>`, `<Tabs>`, `<Cards>` and others as they are.\n</Callout>\n")?
+    std.sys.Stdio.eprintln("Started a site in `$root`. Run `bloodpress dev $root`.")
+}

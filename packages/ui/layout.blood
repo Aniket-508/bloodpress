@@ -1,0 +1,156 @@
+/// The page around the content: header, sidebar, table of contents and links to the pages beside.
+namespace bloodpress.ui
+
+pub struct Link {
+    pub title: str
+    pub url: str
+}
+
+/// The addresses of what a page loads.
+pub struct Assets {
+    pub css: str = ""
+    pub theme_js: str = ""
+    /// Empty when the site has a `favicon.ico` of its own.
+    pub icon: str = ""
+    pub search_wasm: str = ""
+    pub search_index: str = ""
+    /// Reloads the page when it changes. Only while developing.
+    pub reload_js: str = ""
+}
+
+pub struct Frame {
+    pub site: str
+    pub home: str
+    pub links: Vec<Link> = []
+    pub assets: Assets = Assets {}
+    /// What addresses start with when the site is in a folder of its host.
+    pub base: str = ""
+}
+
+pub struct View {
+    pub title: str
+    pub description: str = ""
+    pub url: str = ""
+    pub canonical: str = ""
+    pub html: str = ""
+    pub headings: Vec<bloodpress.Heading> = []
+    pub entries: Vec<bloodpress.Entry> = []
+    pub before: Option<Link> = .None
+    pub after: Option<Link> = .None
+    pub markdown: str = ""
+    pub noindex: bool = false
+}
+
+/// The whole HTML document.
+pub fn page(f: Frame, p: View) -> str {
+    let more: Vec<web.Head.Tag> = [web.Head.Tag.script(f.assets.theme_js, false)]
+    if !f.assets.reload_js.is_empty() { more.push(web.Head.Tag.script(f.assets.reload_js)) }
+    if !p.markdown.is_empty() { more.push(web.Head.Tag.link("alternate", p.markdown).attr("type", "text/markdown")) }
+    let title = if p.title == f.site { f.site.clone() } else { "${p.title} | ${f.site}" }
+    let head = web.Head { title, description: p.description, canonical: p.canonical, icon: f.assets.icon, color_scheme: "light dark", styles: [f.assets.css.clone()], more: move more, noindex: p.noindex }
+    web.render_page(head) { v =>
+        v.link("#content", class: "bp-skip") { v => v.text("Skip to content") }
+        top_bar(f, mut v)
+        v.div(class: "bp-shell") { v =>
+            v.aside(class: "bp-sidebar") { v =>
+                v.nav(label: "Docs") { v => v.html(web.Html.trusted(entry_list(f, p.entries, p.url))) }
+            }
+            v.main(id: "content") { v =>
+                v.el("article") { v =>
+                    v.h1 { v => v.text(p.title) }
+                    if !p.description.is_empty() { v.p(class: "bp-lead") { v => v.text(p.description) } }
+                    v.html(web.Html.trusted(p.html))
+                }
+                v.nav(class: "bp-beside", label: "Previous and next page") { v =>
+                    if p.before is .Some(l) { beside(f, "Previous", l, mut v) }
+                    if p.after is .Some(l) { beside(f, "Next", l, mut v) }
+                }
+            }
+            v.aside(class: "bp-toc") { v =>
+                if !p.headings.is_empty() {
+                    v.nav(label: "On this page") { v =>
+                        v.p { v => v.text("On this page") }
+                        v.ul { v =>
+                            for h in p.headings {
+                                if h.level < 2 || h.level > 3 { continue }
+                                v.li(class: if h.level == 3 { "deep" } else { "" }) { v => v.link("#${h.id}") { v => v.text(h.text) } }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }.html
+}
+
+priv fn top_bar(f: Frame, mut v: web.View<()>) {
+    v.header(class: "bp-top") { v =>
+        doc_button("bp-menu", "Open the menu", "data-menu", "open", "☰", false, mut v)
+        doc_button("bp-menu-close", "Close the menu", "data-menu", "closed", "✕", false, mut v)
+        v.link("${f.base}${f.home}", class: "bp-name") { v => v.text(f.site) }
+        v.div(class: "bp-fill") { _v => () }
+        if !f.assets.search_wasm.is_empty() {
+            v.mount(
+                bloodpress.finder.app().with(bloodpress.finder.Props { index: f.assets.search_index.clone() }),
+                src: f.assets.search_wasm,
+                class: "bp-search",
+                boot: .Idle,
+            )
+        }
+        v.nav(class: "bp-links", label: "Site") { v =>
+            for l in f.links { v.link(l.url) { v => v.text(l.title) } }
+        }
+        doc_button("bp-to-dark", "Use the dark theme", "data-theme", "dark", "☾", true, mut v)
+        doc_button("bp-to-light", "Use the light theme", "data-theme", "light", "☀", true, mut v)
+    }
+}
+
+priv fn doc_button(class: str, label: str, name: str, value: str, sign: str, remember: bool, mut v: web.View<()>) {
+    let classes = "bp-icon $class"
+    v.el("button", class: classes, label: label) { v =>
+        v.attr("type", "button")
+        v.tap(.DocAttr { name: name.clone(), value: value.clone(), remember })
+        v.text(sign)
+    }
+}
+
+priv fn beside(f: Frame, what: str, l: Link, mut v: web.View<()>) {
+    v.link("${f.base}${l.url}", class: what) { v =>
+        v.span { v => v.text(what) }
+        v.text(l.title)
+    }
+}
+
+priv fn holds(entries: Vec<bloodpress.Entry>, url: str) -> bool {
+    for e in entries {
+        match e {
+            .Link { url: u, .. } => if u == url { return true },
+            .Folder { url: u, entries: inner, .. } => if u == url || holds(inner, url) { return true },
+            .Label { .. } => (),
+        }
+    }
+    false
+}
+
+priv fn entry_link(f: Frame, title: str, url: str, here: str) -> str {
+    let current = if url == here { " aria-current=\"page\"" } else { "" }
+    "<a href=\"${bloodpress.html.escape("${f.base}$url")}\"$current>${bloodpress.html.escape(title)}</a>"
+}
+
+/// Written as text: blood-web's views cannot nest to a depth that is only known when it runs.
+priv fn entry_list(f: Frame, entries: Vec<bloodpress.Entry>, here: str) -> str {
+    let out = "<ul>"
+    for e in entries {
+        match e {
+            .Link { title, url } => out.push("<li>${entry_link(f, title, url, here)}</li>"),
+            .Label { title } => out.push("<li class=\"bp-label\">${bloodpress.html.escape(title)}</li>"),
+            .Folder { title, url, entries: inner } => {
+                let open = if url == here || holds(inner, here) { " open" } else { "" }
+                let name = if url.is_empty() { bloodpress.html.escape(title) } else { entry_link(f, title, url, here) }
+                out.push("<li><details$open><summary>$name</summary>${entry_list(f, inner, here)}</details></li>")
+            },
+        }
+    }
+    out.push("</ul>")
+    out
+}

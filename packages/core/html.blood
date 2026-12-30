@@ -1,0 +1,103 @@
+/// Helpers for HTML and for the slugs of headings.
+namespace bloodpress.html
+
+/// `s` escaped for text and for attributes in double quotes.
+pub fn escape(s: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(s.len())
+    for i in 0..s.len() {
+        match s.byte(i) {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            c => out.push_byte(c),
+        }
+    }
+    out.to_str() ?? ""
+}
+
+/// Undoes `escape`, for text taken from HTML that Bloodpress wrote.
+pub fn unescape(s: str) -> str {
+    if !s.contains("&") { return s.clone() }
+    s.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&#39;", "'").replace("&#x27;", "'").replace("&amp;", "&")
+}
+
+/// The text of `html`, without tags, buttons and SVG, and with runs of blanks made one.
+pub fn text_of(html: str) -> str {
+    let out = std.bytes.Bytes.new()
+    let i: u64 = 0
+    let gap = false
+    while i < html.len() {
+        let c = html.byte(i)
+        if c == '<' {
+            let end = html.find_from(">", i) ?? html.len() - 1
+            let skip = if html[i..].starts_with("<button") { "</button>" } else if html[i..].starts_with("<svg") { "</svg>" } else { "" }
+            // Inline tags do not part words.
+            let tag = html[i + 1..end + 1]
+            let inline = tag.starts_with("/a>") || tag.starts_with("a ") || tag.starts_with("span") || tag.starts_with("/span") || tag.starts_with("code") || tag.starts_with("/code") || tag.starts_with("strong") || tag.starts_with("/strong") || tag.starts_with("em>") || tag.starts_with("/em>")
+            if !inline { gap = true }
+            i = if skip.is_empty() { end + 1 } else { (html.find_from(skip, i) ?? html.len() - skip.len()) + skip.len() }
+            continue
+        }
+        if c == ' ' || c == '\n' || c == '\t' {
+            gap = true
+        } else {
+            if gap && !out.is_empty() { out.push_byte(' ') }
+            gap = false
+            out.push_byte(c)
+        }
+        i = i + 1
+    }
+    unescape(out.to_str() ?? "")
+}
+
+/// The anchor of a heading: `Getting Started!` is `getting-started`. Letters of any script are kept.
+pub fn slug(text: str) -> str {
+    let out = std.bytes.Bytes.new()
+    let gap = false
+    for i in 0..text.len() {
+        let c = text.byte(i)
+        let letter = (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c >= 128
+        if letter || (c >= 'A' && c <= 'Z') {
+            if gap && !out.is_empty() { out.push_byte('-') }
+            gap = false
+            out.push_byte(if c >= 'A' && c <= 'Z' { c + 32 } else { c })
+        } else if c == ' ' || c == '-' || c == '/' || c == '.' {
+            gap = true
+        }
+    }
+    out.to_str() ?? ""
+}
+
+/// Where `needle` next is in `s`, from byte `at`.
+pub fn seek(s: str, needle: str, at: u64) -> Option<u64> {
+    if at > s.len() { return .None }
+    .Some(s.find_from(needle, at) catch { std.NotFound { .. } => return .None })
+}
+
+/// `%20` and the like in an address as the bytes they stand for. What is not UTF-8 is left as it is.
+pub fn decode_url(s: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(s.len())
+    let i: u64 = 0
+    while i < s.len() {
+        if s.byte(i) == '%' && i + 2 < s.len() {
+            let high = hex(s.byte(i + 1))
+            let low = hex(s.byte(i + 2))
+            if high < 16 && low < 16 {
+                out.push_byte(high * 16 + low)
+                i = i + 3
+                continue
+            }
+        }
+        out.push_byte(s.byte(i))
+        i = i + 1
+    }
+    out.to_str() ?? s.clone()
+}
+
+priv fn hex(c: u8) -> u8 {
+    if c >= '0' && c <= '9' { return c - '0' }
+    if c >= 'a' && c <= 'f' { return c - 'a' + 10 }
+    if c >= 'A' && c <= 'F' { return c - 'A' + 10 }
+    16
+}

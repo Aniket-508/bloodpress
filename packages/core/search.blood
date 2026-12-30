@@ -1,0 +1,100 @@
+/// The search index and how it is asked. The browser runs this same code, compiled to WebAssembly.
+namespace bloodpress.search
+
+@derive(Eq, Show)
+pub struct Row {
+    pub url: str
+    pub page: str
+    pub heading: str
+    pub text: str
+}
+
+@derive(Eq, Show)
+pub struct Hit {
+    pub url: str
+    pub page: str
+    pub heading: str
+    /// Some of the text around the first match.
+    pub excerpt: str
+}
+
+priv fn one_line(s: str) -> str { s.replace("\t", " ").replace("\n", " ") }
+
+/// One row on each line, its fields parted by tabs.
+pub fn encode(rows: Vec<Row>) -> str {
+    let out = std.bytes.Bytes.new()
+    for r in rows {
+        out.push_str(one_line(r.url))
+        out.push_str("\t")
+        out.push_str(one_line(r.page))
+        out.push_str("\t")
+        out.push_str(one_line(r.heading))
+        out.push_str("\t")
+        out.push_str(one_line(r.text))
+        out.push_str("\n")
+    }
+    out.to_str() ?? ""
+}
+
+pub fn decode(src: str) -> Vec<Row> {
+    let rows: Vec<Row> = []
+    for line in src.split("\n") {
+        let f = line.split("\t")
+        if f.len() != 4 { continue }
+        rows.push(Row { url: f[0].clone(), page: f[1].clone(), heading: f[2].clone(), text: f[3].clone() })
+    }
+    rows
+}
+
+priv fn lower(s: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(s.len())
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        out.push_byte(if c >= 'A' && c <= 'Z' { c + 32 } else { c })
+    }
+    out.to_str() ?? ""
+}
+
+/// Points for `word` in `text`: most for all of it, then for the start of a word, then for any place.
+priv fn points(text: str, word: str) -> u64 {
+    if text == word { return 10 }
+    let at = text.find(word) catch { std.NotFound { .. } => return 0 }
+    if at == 0 { return 6 }
+    if text.contains(" $word") { 4 } else { 1 }
+}
+
+/// The best rows that hold every word of `query`.
+pub fn find(rows: Vec<Row>, query: str, most: u64 = 10) -> Vec<Hit> {
+    let words = lower(query).split(" ").filter { w => !w.is_empty() }
+    if words.is_empty() { return [] }
+    let found: Vec<(u64, u64)> = []
+    for i in 0..rows.len() {
+        let page = lower(rows[i].page)
+        let heading = lower(rows[i].heading)
+        let text = lower(rows[i].text)
+        let score: u64 = 0
+        let all = true
+        for w in words {
+            let s = points(heading, w) * 6 + points(page, w) * (if heading.is_empty() { 9 } else { 2 }) + points(text, w)
+            if s == 0 { all = false; break }
+            score = score + s
+        }
+        if all { found.push((score, i)) }
+    }
+    found.sort_by { (a: (u64, u64), b: (u64, u64)) -> Ordering => if a.0 != b.0 { b.0.cmp(a.0) } else { a.1.cmp(b.1) } }
+    let out: Vec<Hit> = []
+    for k in 0..std.num.min(found.len(), most) {
+        let r = rows[found[k].1]
+        out.push(Hit { url: r.url.clone(), page: r.page.clone(), heading: r.heading.clone(), excerpt: excerpt(r.text, words[0]) })
+    }
+    out
+}
+
+priv fn excerpt(text: str, word: str) -> str {
+    let at = lower(text).find(word) ?? 0
+    let from = text.floor_char_boundary(if at > 40 { at - 40 } else { 0 })
+    let to = text.floor_char_boundary(std.num.min(from + 140, text.len()))
+    let head = if from > 0 { "…" } else { "" }
+    let tail = if to < text.len() { "…" } else { "" }
+    "$head${text[from..to]}$tail"
+}

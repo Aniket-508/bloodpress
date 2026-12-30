@@ -1,0 +1,43 @@
+/// The settings between two `---` lines at the top of a page: one `key: value` on each line.
+namespace bloodpress.frontmatter
+
+pub struct Split {
+    pub fields: Vec<(str, str)>
+    pub body: str
+    /// The line of the file on which `body` starts.
+    pub line: u64
+}
+
+pub fn Split.get(s: Split, name: str) -> str {
+    for i in 0..s.fields.len() {
+        if s.fields[i].0 == name { return s.fields[i].1.clone() }
+    }
+    ""
+}
+
+pub fn read(src: str) -> Split fails { bloodpress.mdx.SyntaxError } {
+    let text = src.replace("\r\n", "\n")
+    if !text.starts_with("---\n") { return Split { fields: [], body: text, line: 1 } }
+    let fields: Vec<(str, str)> = []
+    let lines = text.split("\n")
+    for i in 1..lines.len() {
+        let line = lines[i].trim()
+        if line == "---" {
+            let rest: Vec<str> = []
+            for k in i + 1..lines.len() { rest.push(lines[k].clone()) }
+            return Split { fields: move fields, body: std.text.join(rest, "\n"), line: i + 2 }
+        }
+        if line.is_empty() || line.starts_with("#") { continue }
+        let at = line.find(":") catch { _ => fail bloodpress.mdx.SyntaxError { line: i + 1, message: "Frontmatter must be `key: value` on each line." } }
+        fields.push((line[..at].trim(), unquote(line[at + 1..].trim())))
+    }
+    fail bloodpress.mdx.SyntaxError { line: 1, message: "The frontmatter is never closed. Add a line `---` after it." }
+}
+
+priv fn unquote(s: str) -> str {
+    let n = s.len()
+    if n < 2 { return s.clone() }
+    let q = s.byte(0)
+    if (q != '"' && q != '\'') || s.byte(n - 1) != q { return s.clone() }
+    s[1..n - 1].clone()
+}

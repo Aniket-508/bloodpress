@@ -1,0 +1,108 @@
+---
+title: Components
+description: All built-in components. None needs an import.
+---
+
+Props are text, numbers, `true`, `false` or lists of these.
+
+## Callout
+
+`type` is `info`, `tip`, `warn` or `error`.
+
+<Callout title="Good to know">Text with **Markdown** in it.</Callout>
+<Callout type="error" title="Careful">This one is red.</Callout>
+
+```mdx
+<Callout type="error" title="Careful">This one is red.</Callout>
+```
+
+## Tabs
+
+<Tabs items={["npm", "bun"]}>
+  <Tab>
+    ```sh
+    npm install left-pad
+    ```
+  </Tab>
+  <Tab>
+    ```sh
+    bun add left-pad
+    ```
+  </Tab>
+</Tabs>
+
+```mdx
+<Tabs items={["npm", "bun"]}>
+  <Tab>For npm</Tab>
+  <Tab>For bun</Tab>
+</Tabs>
+```
+
+## Cards
+
+```mdx
+<Cards>
+  <Card title="Start" href="./start.mdx">A sentence.</Card>
+</Cards>
+```
+
+## Steps
+
+```mdx
+<Steps>
+  <Step title="First">Do this.</Step>
+  <Step title="Second">Then this.</Step>
+</Steps>
+```
+
+## Accordions
+
+<Accordions>
+  <Accordion title="Does it need JavaScript?">No, it opens without any.</Accordion>
+  <Accordion title="Can it start open?">Yes, with `open`.</Accordion>
+</Accordions>
+
+```mdx
+<Accordions>
+  <Accordion title="Question" open>Answer</Accordion>
+</Accordions>
+```
+
+## Files
+
+<Files>
+  <Folder name="content">
+    <File name="index.mdx" />
+    <File name="meta.json" />
+  </Folder>
+  <File name="bloodpress.json" />
+</Files>
+
+```mdx
+<Files>
+  <Folder name="content">
+    <File name="index.mdx" />
+  </Folder>
+</Files>
+```
+
+## Type table
+
+<TypeTable>
+  <Type name="title" type="string" required>What it is called.</Type>
+  <Type name="open" type="boolean" default={false}>Whether it starts open.</Type>
+</TypeTable>
+
+```mdx
+<TypeTable>
+  <Type name="title" type="string" required>What it is called.</Type>
+</TypeTable>
+```
+
+## In a sentence
+
+A <Badge>new</Badge> badge, and keys such as <Kbd>Ctrl</Kbd> <Kbd>K</Kbd>.
+
+```mdx
+A <Badge>new</Badge> badge, and <Kbd>Ctrl</Kbd>.
+```

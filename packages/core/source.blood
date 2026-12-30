@@ -1,0 +1,295 @@
+/// The pages of a site and their order. It takes files that were already read, so where they come from
+/// (a folder, a CMS) is up to the caller.
+namespace bloodpress
+
+/// A file of the content folder. `path` is relative to it, with `/`.
+@derive(Eq, Show)
+pub struct File {
+    pub path: str
+    pub text: str
+}
+
+pub struct Page {
+    pub url: str
+    pub file: str
+    pub title: str
+    pub description: str = ""
+    /// The Markdown as it was written, without its frontmatter.
+    pub body: str = ""
+    /// The line of the file on which `body` starts.
+    pub line: u64 = 1
+    pub doc: mdx.Document = mdx.Document {}
+}
+
+/// An entry of the sidebar.
+@derive(Eq, Show)
+pub enum Entry {
+    Link { title: str, url: str }
+    Label { title: str }
+    /// `url` is empty when the folder has no `index` page.
+    Folder { title: str, url: str, entries: Vec<Entry> }
+}
+
+@derive(Eq, Show)
+pub struct Problem {
+    pub file: str
+    pub line: u64
+    pub message: str
+}
+
+pub struct Source {
+    pub pages: Vec<Page> = []
+    pub entries: Vec<Entry> = []
+    pub problems: Vec<Problem> = []
+}
+
+/// What `meta.json` in a folder holds. `pages` orders the sidebar: names of pages and folders,
+/// `---Label---`, and `...` for all that it does not name.
+@derive(std.Json)
+priv struct Meta {
+    title: Option<str>
+    pages: Option<Vec<str>>
+}
+
+priv struct Folder {
+    title: str
+    order: Vec<str> = []
+}
+
+/// Reads all pages. Pages with mistakes are left out and reported in `problems`.
+pub fn load(files: Vec<File>, base: str = "/docs") -> Source {
+    let out = Source {}
+    let metas: Map<str, Folder> = Map.new()
+    let orders: Map<str, u64> = Map.new()
+    // Drafts and pages with mistakes. A `meta.json` may name them all the same.
+    let absent: Vec<str> = []
+    let sorted = files.clone()
+    sorted.sort_by { (a: File, b: File) -> Ordering => a.path.cmp(b.path) }
+    for f in sorted {
+        if name_of(f.path) == "meta.json" {
+            let meta = std.json.decode<Meta>(f.text) catch {
+                std.json.Bad { .. } => {
+                    out.problems.push(Problem { file: f.path.clone(), line: 1, message: "This is not JSON that a `meta.json` can hold: a `title`, and `pages` as a list of names." })
+                    continue
+                }
+            }
+            metas.insert(folder_of(f.path), Folder { title: meta.title ?? "", order: meta.pages ?? [] })
+        }
+        if !is_page(f.path) { continue }
+        try {
+            let split = bloodpress.frontmatter.read(f.text)?
+            if split.get("draft") == "true" { absent.push(f.path.clone()); continue }
+            let odd = name_problem(f.path)
+            if !odd.is_empty() {
+                out.problems.push(Problem { file: f.path.clone(), line: 1, message: odd })
+                absent.push(f.path.clone())
+                continue
+            }
+            let doc = mdx.parse(split.body, split.line)?
+            let title = split.get("title")
+            if title.is_empty() { title = title_from(stem_of(f.path), folder_of(f.path)) }
+            let url = url_of(f.path, base)
+            if out.find(url) is .Some(other) {
+                out.problems.push(Problem { file: f.path.clone(), line: 1, message: "`$url` is also the address of `${out.pages[other].file}`." })
+                continue
+            }
+            let order = std.num.parse_u64(split.get("order")) ?? std.u64.MAX
+            if order != std.u64.MAX { orders.insert(f.path.clone(), order) }
+            out.pages.push(Page { url, file: f.path.clone(), title, description: split.get("description"), body: split.body.clone(), line: split.line, doc: move doc })
+        } catch {
+            mdx.SyntaxError { line, message } => {
+                out.problems.push(Problem { file: f.path.clone(), line, message })
+                absent.push(f.path.clone())
+            },
+        }
+    }
+    let found = entries_in(out.pages, metas, orders, absent, "", mut out.problems)
+    out.entries = found
+    out
+}
+
+pub fn Source.find(s: Source, url: str) -> Option<u64> {
+    for i in 0..s.pages.len() {
+        if s.pages[i].url == url { return .Some(i) }
+    }
+    .None
+}
+
+/// The addresses of the pages in the order of the sidebar, for "previous" and "next".
+pub fn Source.order(s: Source) -> Vec<str> {
+    let out: Vec<str> = []
+    walk(s.entries, mut out)
+    out
+}
+
+priv fn walk(entries: Vec<Entry>, mut out: Vec<str>) {
+    for e in entries {
+        match e {
+            .Link { url, .. } => out.push(url.clone()),
+            .Folder { url, entries: inner, .. } => {
+                if !url.is_empty() { out.push(url.clone()) }
+                walk(inner, mut out)
+            },
+            .Label { .. } => (),
+        }
+    }
+}
+
+/// The address that `href`, as written in `file`, leads to. A link to a `.md` or `.mdx` file becomes the
+/// address of its page. `None` means that there is no such page.
+pub fn Source.resolve(s: Source, href: str, file: str) -> Option<str> {
+    if href.is_empty() || href.starts_with("#") || href.starts_with("//") || href.contains(":") { return .Some(href.clone()) }
+    let cut = std.num.min(href.find("#") ?? href.len(), href.find("?") ?? href.len())
+    let path = bloodpress.html.decode_url(href[..cut].clone())
+    let rest = href[cut..].clone()
+    if is_page(path) {
+        let target = if path.starts_with("/") { path[1..].clone() } else { join_path(folder_of(file), path) }
+        for p in s.pages {
+            if p.file == target { return .Some("${p.url}$rest") }
+        }
+        return if s.find(path) is .Some(_) { .Some(href.clone()) } else { .None }
+    }
+    if !path.starts_with("/") { return .Some(href.clone()) }
+    let bare = if path.len() > 1 && path.ends_with("/") { path[..path.len() - 1].clone() } else { path.clone() }
+    let root = if s.pages.is_empty() { "" } else { base_of(s) }
+    if s.find(bare) is .Some(_) || root.is_empty() || !bare.starts_with("$root/") || name_of(bare).contains(".") { return .Some(href.clone()) }
+    .None
+}
+
+/// What all addresses start with, taken from the first page.
+priv fn base_of(s: Source) -> str {
+    let p = s.pages[0]
+    let bare = url_of(p.file, "")
+    if p.url.ends_with(bare) { p.url[..p.url.len() - bare.len()].clone() } else { p.url.clone() }
+}
+
+pub fn is_page(path: str) -> bool { path.ends_with(".mdx") || path.ends_with(".md") }
+
+pub fn name_of(path: str) -> str {
+    let parts = path.split("/")
+    parts[parts.len() - 1].clone()
+}
+
+pub fn folder_of(path: str) -> str {
+    let n = name_of(path).len()
+    if n >= path.len() { "" } else { path[..path.len() - n - 1].clone() }
+}
+
+priv fn stem_of(path: str) -> str {
+    let name = name_of(path)
+    let end = if name.ends_with(".mdx") { name.len() - 4 } else if name.ends_with(".md") { name.len() - 3 } else { name.len() }
+    name[..end].clone()
+}
+
+/// Why the page `path` cannot have an address, or nothing.
+priv fn name_problem(path: str) -> str {
+    for sign in ["#", "?", "%"] {
+        if path.contains(sign) { return "The names of pages and their folders cannot have `$sign` in them, which has a meaning of its own in an address." }
+    }
+    if stem_of(path).ends_with(".html") { return "The name of a page cannot end in `.html`, which is what built files are called." }
+    ""
+}
+
+/// A folder in parentheses groups pages and is not in their address.
+priv fn is_group(name: str) -> bool { name.starts_with("(") && name.ends_with(")") }
+
+pub fn url_of(file: str, base: str) -> str {
+    let out = if base == "/" { "" } else { base.clone() }
+    let folder = folder_of(file)
+    for part in folder.split("/") {
+        if !part.is_empty() && !is_group(part) { out.push("/$part") }
+    }
+    let stem = stem_of(file)
+    if stem != "index" { out.push("/$stem") }
+    if out.is_empty() && !base.is_empty() { "/" } else { out }
+}
+
+priv fn join_path(folder: str, path: str) -> str {
+    let out: Vec<str> = []
+    for part in "$folder/$path".split("/") {
+        if part.is_empty() || part == "." { continue }
+        if part == ".." { let _ = out.pop() ?? ""; continue }
+        out.push(part.clone())
+    }
+    std.text.join(out, "/")
+}
+
+priv fn title_from(stem: str, folder: str) -> str {
+    let name = if stem == "index" { name_of(folder) } else { stem.clone() }
+    if name.is_empty() { return "Home" }
+    if is_group(name) { name = name[1..name.len() - 1].clone() }
+    let words = name.replace("-", " ").replace("_", " ")
+    let c = words.byte(0)
+    if c >= 'a' && c <= 'z' {
+        let first = ""
+        first.push_byte(c - 32)
+        return "$first${words[1..]}"
+    }
+    words
+}
+
+priv struct Item {
+    name: str
+    order: u64
+    entry: Entry
+}
+
+priv fn entries_in(pages: Vec<Page>, metas: Map<str, Folder>, orders: Map<str, u64>, absent: Vec<str>, folder: str, mut problems: Vec<Problem>) -> Vec<Entry> {
+    let items: Vec<Item> = []
+    let prefix = if folder.is_empty() { "" } else { "$folder/" }
+    let folders: Vec<str> = []
+    for p in pages {
+        if !p.file.starts_with(prefix) { continue }
+        let rest = p.file[prefix.len()..].clone()
+        if rest.contains("/") {
+            let sub = rest.split("/")[0].clone()
+            if !folders.contains(sub) { folders.push(sub) }
+            continue
+        }
+        let stem = stem_of(p.file)
+        // The index of a folder is what the folder itself links to.
+        if stem == "index" && !folder.is_empty() { continue }
+        let order = orders.lookup(p.file) ?? (if stem == "index" { 0 } else { std.u64.MAX })
+        items.push(Item { name: stem, order, entry: .Link { title: p.title.clone(), url: p.url.clone() } })
+    }
+    for sub in folders {
+        let path = "$prefix$sub"
+        let url = ""
+        let title = ""
+        let order = std.u64.MAX
+        for p in pages {
+            if folder_of(p.file) == path && stem_of(p.file) == "index" {
+                url = p.url.clone()
+                title = p.title.clone()
+                order = orders.lookup(p.file) ?? order
+            }
+        }
+        if metas.get_view(path) is .Some(m) && !m.title.is_empty() { title = m.title.clone() }
+        if title.is_empty() { title = title_from(sub, "") }
+        items.push(Item { name: sub.clone(), order, entry: .Folder { title, url, entries: entries_in(pages, metas, orders, absent, path, mut problems) } })
+    }
+    items.sort_by { (a: Item, b: Item) -> Ordering => if a.order != b.order { a.order.cmp(b.order) } else { a.name.cmp(b.name) } }
+
+    let wanted: Vec<str> = []
+    if metas.get_view(folder) is .Some(m) { wanted = m.order.clone() }
+    if wanted.is_empty() { wanted = ["..."] }
+    let out: Vec<Entry> = []
+    for want in wanted {
+        if want == "..." {
+            for it in items { if !wanted.contains(it.name) { out.push(it.entry.clone()) } }
+        } else if want.starts_with("---") {
+            out.push(.Label(want.replace("---", "").trim()))
+        } else {
+            let hit = false
+            for it in items { if it.name == want { out.push(it.entry.clone()); hit = true } }
+            if !hit && !holds_path(absent, "$prefix$want") { problems.push(Problem { file: "${prefix}meta.json", line: 1, message: "`$want` is neither a page nor a folder here." }) }
+        }
+    }
+    out
+}
+
+/// Whether `paths` has the page `path`, or a page in the folder `path`.
+priv fn holds_path(paths: Vec<str>, path: str) -> bool {
+    for p in paths { if p.starts_with("$path/") || p == "$path.md" || p == "$path.mdx" { return true } }
+    false
+}

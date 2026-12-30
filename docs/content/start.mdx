@@ -1,0 +1,32 @@
+---
+title: Start a site
+description: Build Bloodpress, then make your first page.
+---
+
+You need Blood 0.0.26 and Clang 16 or later.
+
+<Steps>
+  <Step title="Build the program">
+    ```sh
+    git clone https://github.com/Aniket-508/bloodpress
+    cd bloodpress
+    ./scripts/build.sh
+    export PATH="$PWD/build/bin:$PATH"
+    ```
+  </Step>
+  <Step title="Make a site">
+    ```sh
+    bloodpress new my-docs
+    bloodpress dev my-docs
+    ```
+
+    Open `http://localhost:3000/docs`. The page loads again each time you save.
+  </Step>
+  <Step title="Build it">
+    ```sh
+    bloodpress build my-docs
+    ```
+
+    `my-docs/dist` is a folder of static files that any host can serve.
+  </Step>
+</Steps>

@@ -1,0 +1,37 @@
+---
+title: Bloodpress
+description: A folder of MDX in, a docs site out. Written in Blood, on blood-web.
+---
+
+Write pages in Markdown and use components such as `<Tabs>` and `<Callout>` as they are. Bloodpress makes the sidebar, the search and the pages.
+
+<Cards>
+  <Card title="Start a site" href="./start.mdx">
+    From an empty folder to a site in your browser.
+  </Card>
+  <Card title="Write pages" href="./guides/pages.mdx">
+    Frontmatter, links, code and the sidebar.
+  </Card>
+  <Card title="Components" href="./guides/components.mdx">
+    Everything that you can use in a page.
+  </Card>
+  <Card title="Settings" href="./reference/settings.mdx">
+    What `bloodpress.json` can hold.
+  </Card>
+</Cards>
+
+## What is in this version
+
+- MDX with built-in components, and plain data as props
+- A sidebar from your folders, a table of contents, light and dark themes
+- Search in the browser, by Blood compiled to WebAssembly
+- `llms.txt`, and the Markdown of each page beside it, for agents
+- Checks for broken links, headings and components
+
+<Callout type="warn" title="Early">
+  Blood and blood-web are experimental, and so is Bloodpress. Its versions of both are pinned.
+</Callout>
+
+## What is not
+
+`import`, `export` and JavaScript in braces need React. They are refused with a clear message for now, so a page that builds today should not need a change when React support comes.
