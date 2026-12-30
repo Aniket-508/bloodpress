@@ -58,6 +58,10 @@ test "links to files lead to pages" {
     assert s.resolve("https://a.b/c.md", "index.mdx") == .Some("https://a.b/c.md")
 }
 
+test "a dot in a name is part of the address" {
+    assert load([file("api.v1.mdx"), file("api.v2.mdx")]).order() == ["/docs/api.v1", "/docs/api.v2"]
+}
+
 test "a page at the root of the site" {
     let s = load([file("index.mdx"), file("a.mdx")], "/")
     assert s.order() == ["/", "/a"]
